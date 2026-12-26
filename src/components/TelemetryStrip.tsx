@@ -15,6 +15,18 @@ const STATUS_STYLE: Record<TelemetryEvent["status"], string> = {
   stub: "bg-slate-200/70 text-slate-700 border-slate-300",
 };
 
+const PRODUCT_LABELS: Record<string, string> = {
+  "sarvam-105b": "105B",
+  "sarvam-105b-conversations": "105B-Conv",
+  "sarvam-prism": "Prism",
+  "bulbul:v4-flash": "Bulbul V4 Flash",
+  "saaras:v4": "Saaras V4",
+  "mayura:v1": "Mayura",
+  "sarvam-vision-v1": "Vision V1",
+  "dictate-v1-2026-11-05": "Dictate",
+  "embeddinggemma-2": "Gemma-2",
+};
+
 export function TelemetryStrip({ events }: TelemetryStripProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -23,7 +35,7 @@ export function TelemetryStrip({ events }: TelemetryStripProps) {
   for (const ev of events) {
     latestByProduct.set(ev.product, ev);
   }
-  const summaryList = Array.from(latestByProduct.values()).slice(-5);
+  const summaryList = Array.from(latestByProduct.values()).slice(-6);
 
   return (
     <footer className="border-t border-[#E4DDD0] bg-[#F3EFE7]/95 backdrop-blur-sm">
@@ -44,9 +56,12 @@ export function TelemetryStrip({ events }: TelemetryStripProps) {
                 {summaryList.map((ev) => (
                   <span
                     key={ev.id}
+                    title={`${ev.product} (${ev.endpoint}) — ${ev.detail || ev.status}`}
                     className={`font-mono-telemetry inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium ${STATUS_STYLE[ev.status]}`}
                   >
-                    <span className="font-semibold">{ev.product}</span>
+                    <span className="font-semibold">
+                      {PRODUCT_LABELS[ev.product] ?? ev.product}
+                    </span>
                     <span>{ev.latency_ms}ms</span>
                     <span className="opacity-75">({ev.status})</span>
                   </span>

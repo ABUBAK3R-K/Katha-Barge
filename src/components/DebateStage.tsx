@@ -1,6 +1,7 @@
 "use client";
 
-import { BookMarked, Radio, Sparkles, Volume2 } from "lucide-react";
+import { BookMarked, Play, Radio, Sparkles, Volume2 } from "lucide-react";
+import { useState } from "react";
 import { getLanguageConfig } from "@/lib/languages";
 import type {
   BargeInResponse,
@@ -18,8 +19,10 @@ interface DebateStageProps {
   isPlaying: boolean;
   isInterrupting: boolean;
   isSwitchingLang: boolean;
+  liveHeardTranscript: string | null;
   lastBargeIn: BargeInResponse | null;
   onSelectTurn: (index: number) => void;
+  onResumeDebate: () => void;
 }
 
 function WaveformBars({ active, accent }: { active: boolean; accent: string }) {
@@ -52,10 +55,14 @@ export function DebateStage({
   isPlaying,
   isInterrupting,
   isSwitchingLang,
+  liveHeardTranscript,
   lastBargeIn,
   onSelectTurn,
+  onResumeDebate,
 }: DebateStageProps) {
+  const [showAllKeyterms, setShowAllKeyterms] = useState(false);
   const langConfig = getLanguageConfig(language);
+  const visibleKeyterms = showAllKeyterms ? keyterms : keyterms.slice(0, 12);
   const currentTurn = turns[activeTurnIndex];
   const activeSpeaker = isInterrupting
     ? null
@@ -168,6 +175,23 @@ export function DebateStage({
         </div>
       </div>
 
+      {/* Live Saaras V4 STT Preview (shown immediately after transcription) */}
+      {liveHeardTranscript && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E85D04]/40 bg-[#FFF8F3] px-3.5 py-2 text-xs">
+          <div className="min-w-0">
+            <span className="font-mono-telemetry mr-2 text-[10px] font-bold uppercase tracking-wider text-[#E85D04]">
+              Saaras V4 Heard:
+            </span>
+            <span className="italic text-[#141413]">
+              &ldquo;{liveHeardTranscript}&rdquo;
+            </span>
+          </div>
+          <span className="font-mono-telemetry shrink-0 text-[10px] text-[#625F58]">
+            Prism + 105B running…
+          </span>
+        </div>
+      )}
+
       {/* Live Host Barge-In Comeback + Grounded Citation Card */}
       {lastBargeIn && (
         <div className="rounded-2xl border border-[#10B981]/45 bg-[#ECFDF5]/65 p-3.5 shadow-sm">
@@ -176,9 +200,22 @@ export function DebateStage({
               <Volume2 className="h-3.5 w-3.5" />
               Live Barge-In Reply · {lastBargeIn.hostSpeakerName}
             </span>
-            <span className="font-mono-telemetry rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#047857] border border-[#10B981]/30">
-              Prism: {lastBargeIn.prismLatencyMs} ms · {lastBargeIn.routingDirective}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono-telemetry rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#047857] border border-[#10B981]/30">
+                Prism: {lastBargeIn.prismLatencyMs} ms ·{" "}
+                {lastBargeIn.routingDirective}
+              </span>
+              {!isPlaying && (
+                <button
+                  type="button"
+                  onClick={onResumeDebate}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#141413] px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:bg-[#E85D04]"
+                >
+                  <Play className="h-2.5 w-2.5 fill-current" />
+                  Resume Debate
+                </button>
+              )}
+            </div>
           </div>
 
           <p className="mb-1.5 text-xs italic text-[#625F58]">
@@ -273,15 +310,28 @@ export function DebateStage({
               <Sparkles className="h-3 w-3 text-[#E85D04]" />
               Saaras V4 Keyterms Active ({keyterms.length})
             </span>
-            <span className="font-mono-telemetry text-[10px] text-[#625F58]">
-              105B Extracted
-            </span>
+            <div className="flex items-center gap-2">
+              {keyterms.length > 12 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllKeyterms((v) => !v)}
+                  className="font-mono-telemetry text-[10px] font-semibold text-[#E85D04] hover:underline"
+                >
+                  {showAllKeyterms
+                    ? "Show fewer"
+                    : `+${keyterms.length - 12} more`}
+                </button>
+              )}
+              <span className="font-mono-telemetry text-[10px] text-[#625F58]">
+                105B Extracted
+              </span>
+            </div>
           </div>
-          <div className="flex gap-1.5 overflow-x-auto pb-1">
-            {keyterms.map((term) => (
+          <div className="flex flex-wrap gap-1.5 pb-1">
+            {visibleKeyterms.map((term) => (
               <span
                 key={term}
-                className="font-mono-telemetry shrink-0 rounded-full border border-[#E4DDD0] bg-[#FAF8F5] px-2.5 py-0.5 text-[11px] text-[#141413]"
+                className="font-mono-telemetry shrink-0 rounded-full border border-[#E4DDD0] bg-[#FAF8F5] px-2.5 py-0.5 text-[10px] text-[#141413]"
               >
                 {term}
               </span>

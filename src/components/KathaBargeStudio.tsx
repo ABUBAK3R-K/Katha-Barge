@@ -66,6 +66,9 @@ export function KathaBargeStudio() {
   const [prismFlashKey, setPrismFlashKey] = useState(0);
 
   const [lastBargeIn, setLastBargeIn] = useState<BargeInResponse | null>(null);
+  const [liveHeardTranscript, setLiveHeardTranscript] = useState<string | null>(
+    null
+  );
   const [notes, setNotes] = useState<MarginaliaNote[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -77,6 +80,16 @@ export function KathaBargeStudio() {
   const mediaChunksRef = useRef<BlobPart[]>([]);
   const marginaliaInputRef = useRef<HTMLInputElement | null>(null);
   const isPlayingRef = useRef(false);
+  const wasPlayingBeforeBargeInRef = useRef(false);
+  const clientTtsCacheRef = useRef<
+    Map<string, { audioBase64: string; mimeType: string; speakerId: string }>
+  >(new Map());
+  const clientScriptCacheRef = useRef<
+    Map<
+      string,
+      { turns: DebateTurn[]; keyterms: string[]; summary: string }
+    >
+  >(new Map());
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -103,37 +116,103 @@ export function KathaBargeStudio() {
     }
   }, []);
 
+  const fetchTurnAudio = useCallback(
+    async (
+      bookId: string,
+      turnIndex: number,
+      turn: DebateTurn,
+      lang: SupportedLanguageKey
+    ): Promise<{
+      audioBase64: string | null;
+      mimeType: string;
+      speakerId?: string;
+      telemetry?: TelemetryEvent;
+    }> => {
+      const slotKey = `${bookId}:${lang}:${turnIndex}:${turn.text.slice(0, 32)}`;
+      const cached = clientTtsCacheRef.current.get(slotKey);
+      if (cached) {
+        return {
+          audioBase64: cached.audioBase64,
+          mimeType: cached.mimeType,
+          speakerId: cached.speakerId,
+          telemetry: {
+            id: `client-tts-${Date.now()}-${turnIndex}`,
+            product: "bulbul:v4-flash",
+            endpoint: "/cache/client-tts",
+            latency_ms: 1,
+            status: "cached",
+            detail: `Client cache (${bookId} · ${lang} · turn ${turnIndex + 1})`,
+            timestamp: new Date().toISOString(),
+          },
+        };
+      }
+
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: turn.text,
+          speaker: turn.speaker,
+          language: lang,
+          presetId: bookId,
+          turnIndex,
+        }),
+      });
+      const data = await res.json();
+      if (data?.audioBase64) {
+        clientTtsCacheRef.current.set(slotKey, {
+          audioBase64: data.audioBase64,
+          mimeType: data.mimeType || "audio/mpeg",
+          speakerId: data.speakerId || "",
+        });
+      }
+      return {
+        audioBase64: data?.audioBase64 ?? null,
+        mimeType: data?.mimeType || "audio/mpeg",
+        speakerId: data?.speakerId,
+        telemetry: data?.telemetry,
+      };
+    },
+    []
+  );
+
   const playTurnAt = useCallback(
-    async (index: number, currentTurns: DebateTurn[], lang: SupportedLanguageKey) => {
+    async (
+      index: number,
+      currentTurns: DebateTurn[],
+      lang: SupportedLanguageKey,
+      bookIdOverride?: string
+    ) => {
       if (index < 0 || index >= currentTurns.length) {
         stopAllPlayback();
         setActiveTurnIndex(0);
         return;
       }
 
+      const resolvedBookId = bookIdOverride || activeBook.id;
       const turn = currentTurns[index];
       setActiveTurnIndex(index);
       setIsLoadingAudio(true);
 
       try {
-        const res = await fetch("/api/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: turn.text,
-            speaker: turn.speaker,
-            language: lang,
-          }),
-        });
-
-        const data = await res.json();
-        if (data?.telemetry) {
+        const data = await fetchTurnAudio(resolvedBookId, index, turn, lang);
+        if (data.telemetry) {
           appendTelemetry([data.telemetry]);
         }
 
         if (!isPlayingRef.current) return;
 
-        if (data?.audioBase64) {
+        // Prefetch the next turn silently while current turn plays for gapless host handoff
+        if (index + 1 < currentTurns.length) {
+          void fetchTurnAudio(
+            resolvedBookId,
+            index + 1,
+            currentTurns[index + 1],
+            lang
+          ).catch(() => {});
+        }
+
+        if (data.audioBase64) {
           const audio = new Audio(
             `data:${data.mimeType || "audio/mpeg"};base64,${data.audioBase64}`
           );
@@ -143,7 +222,7 @@ export function KathaBargeStudio() {
           audio.onended = () => {
             if (!isPlayingRef.current) return;
             if (index + 1 < currentTurns.length) {
-              void playTurnAt(index + 1, currentTurns, lang);
+              void playTurnAt(index + 1, currentTurns, lang, resolvedBookId);
             } else {
               stopAllPlayback();
             }
@@ -165,7 +244,7 @@ export function KathaBargeStudio() {
             utterance.onend = () => {
               if (!isPlayingRef.current) return;
               if (index + 1 < currentTurns.length) {
-                void playTurnAt(index + 1, currentTurns, lang);
+                void playTurnAt(index + 1, currentTurns, lang, resolvedBookId);
               } else {
                 stopAllPlayback();
               }
@@ -179,7 +258,7 @@ export function KathaBargeStudio() {
             previewTimerRef.current = setTimeout(() => {
               if (!isPlayingRef.current) return;
               if (index + 1 < currentTurns.length) {
-                void playTurnAt(index + 1, currentTurns, lang);
+                void playTurnAt(index + 1, currentTurns, lang, resolvedBookId);
               } else {
                 stopAllPlayback();
               }
@@ -194,7 +273,13 @@ export function KathaBargeStudio() {
         setIsLoadingAudio(false);
       }
     },
-    [appendTelemetry, playbackRate, stopAllPlayback]
+    [
+      activeBook.id,
+      appendTelemetry,
+      fetchTurnAudio,
+      playbackRate,
+      stopAllPlayback,
+    ]
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -210,12 +295,47 @@ export function KathaBargeStudio() {
   const handleSelectLanguage = useCallback(
     async (newLang: SupportedLanguageKey) => {
       if (newLang === activeLang) return;
+      const wasPlaying = isPlayingRef.current;
       stopAllPlayback();
       setActiveLang(newLang);
       setIsSwitchingLang(true);
       setStatusNotice(null);
 
       try {
+        const scriptCacheKey = `${activeBook.id}:${newLang}`;
+        const cachedScript = clientScriptCacheRef.current.get(scriptCacheKey);
+        if (cachedScript) {
+          setTurns(cachedScript.turns);
+          setKeyterms(cachedScript.keyterms);
+          setChapterSummary(cachedScript.summary);
+          appendTelemetry([
+            {
+              id: `client-script-${Date.now()}`,
+              product: "mayura:v1",
+              endpoint: "/cache/client-script",
+              latency_ms: 1,
+              status: "cached",
+              detail: `Client script cache (${scriptCacheKey})`,
+              timestamp: new Date().toISOString(),
+            },
+          ]);
+          if (wasPlaying && cachedScript.turns.length > 0) {
+            const targetIdx = Math.min(
+              activeTurnIndex,
+              cachedScript.turns.length - 1
+            );
+            setIsPlaying(true);
+            isPlayingRef.current = true;
+            void playTurnAt(
+              targetIdx,
+              cachedScript.turns,
+              newLang,
+              activeBook.id
+            );
+          }
+          return;
+        }
+
         const res = await fetch("/api/debate/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -232,7 +352,31 @@ export function KathaBargeStudio() {
           setTurns(data.script.turns);
           setKeyterms(data.script.keyterms);
           setChapterSummary(data.script.summary);
-          setActiveTurnIndex(0);
+          if (
+            data.script.generatedBy === "mayura:v1" ||
+            data.script.generatedBy === "cache"
+          ) {
+            clientScriptCacheRef.current.set(scriptCacheKey, {
+              turns: data.script.turns,
+              keyterms: data.script.keyterms,
+              summary: data.script.summary,
+            });
+          }
+          const targetIdx = Math.min(
+            activeTurnIndex,
+            Math.max(0, data.script.turns.length - 1)
+          );
+          setActiveTurnIndex(targetIdx);
+          if (wasPlaying && data.script.turns.length > 0) {
+            setIsPlaying(true);
+            isPlayingRef.current = true;
+            void playTurnAt(
+              targetIdx,
+              data.script.turns,
+              newLang,
+              activeBook.id
+            );
+          }
         }
         if (data?.telemetry) {
           appendTelemetry(data.telemetry);
@@ -244,7 +388,14 @@ export function KathaBargeStudio() {
         setIsSwitchingLang(false);
       }
     },
-    [activeBook, activeLang, appendTelemetry, stopAllPlayback]
+    [
+      activeBook,
+      activeLang,
+      activeTurnIndex,
+      appendTelemetry,
+      playTurnAt,
+      stopAllPlayback,
+    ]
   );
 
   const handleSelectPreset = useCallback(
@@ -297,43 +448,83 @@ export function KathaBargeStudio() {
     [activeLang, appendTelemetry, stopAllPlayback]
   );
 
+  const resumeDebateFromTurn = useCallback(
+    (startIndex: number) => {
+      const nextIdx =
+        startIndex < turns.length ? startIndex : 0;
+      setIsPlaying(true);
+      isPlayingRef.current = true;
+      void playTurnAt(nextIdx, turns, activeLang, activeBook.id);
+    },
+    [activeBook.id, activeLang, playTurnAt, turns]
+  );
+
   const processBargeInPayload = useCallback(
     async (payload: { text?: string; audioBlob?: Blob }): Promise<BargeInResponse | null> => {
+      const shouldResumeAfterReply =
+        wasPlayingBeforeBargeInRef.current || isPlayingRef.current;
+      wasPlayingBeforeBargeInRef.current = false;
       stopAllPlayback();
       setIsBargingIn(true);
+      setLiveHeardTranscript(null);
       setStatusNotice(null);
 
       try {
         const currentTurnText = turns[activeTurnIndex]?.text || "";
-        let res: Response;
+        let resolvedTranscript = (payload.text || "").trim();
 
+        // Step 1: If voice audio was recorded, call /api/barge-in/stt (saaras:v4)
+        // with mode="codemix" and 30-50 chapter keyterms, then surface transcript immediately.
         if (payload.audioBlob) {
-          const form = new FormData();
-          form.append("audio", payload.audioBlob, "barge-in.webm");
-          form.append("bookId", activeBook.id);
-          form.append("bookTitle", activeBook.title);
-          form.append("chapterSummary", chapterSummary);
-          form.append("currentTurnText", currentTurnText);
-          form.append("excerptMarkdown", activeBook.excerptMarkdown);
-          form.append("keyterms", JSON.stringify(keyterms));
-          form.append("language", activeLang);
-          res = await fetch("/api/barge-in", { method: "POST", body: form });
-        } else {
-          res = await fetch("/api/barge-in", {
+          const sttForm = new FormData();
+          sttForm.append("audio", payload.audioBlob, "barge-in.webm");
+          sttForm.append("bookId", activeBook.id);
+          sttForm.append("language", activeLang);
+          sttForm.append("keyterms", JSON.stringify(keyterms.slice(0, 50)));
+
+          const sttRes = await fetch("/api/barge-in/stt", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              transcript: payload.text || "",
-              bookId: activeBook.id,
-              bookTitle: activeBook.title,
-              chapterSummary,
-              currentTurnText,
-              excerptMarkdown: activeBook.excerptMarkdown,
-              keyterms,
-              language: activeLang,
-            }),
+            body: sttForm,
           });
+          const sttData = await parseJsonSafe<{
+            transcript?: string;
+            telemetry?: TelemetryEvent;
+            error?: string;
+          }>(sttRes);
+
+          if (!sttRes.ok || !sttData) {
+            throw new Error(
+              sttData?.error || `Saaras V4 STT failed (HTTP ${sttRes.status})`
+            );
+          }
+
+          if (sttData.telemetry) {
+            appendTelemetry([sttData.telemetry]);
+          }
+          resolvedTranscript = (sttData.transcript || "").trim();
+          if (!resolvedTranscript) {
+            throw new Error(
+              "Could not detect speech in recording — try again or use text input."
+            );
+          }
+          setLiveHeardTranscript(resolvedTranscript);
         }
+
+        // Step 2: Run sarvam-prism + sarvam-105b-conversations in parallel + bulbul:v4-flash
+        const res = await fetch("/api/barge-in", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            transcript: resolvedTranscript,
+            bookId: activeBook.id,
+            bookTitle: activeBook.title,
+            chapterSummary,
+            currentTurnText,
+            excerptMarkdown: activeBook.excerptMarkdown,
+            keyterms,
+            language: activeLang,
+          }),
+        });
 
         const data = await parseJsonSafe<BargeInResponse & { error?: string }>(res);
         if (!res.ok || !data) {
@@ -342,6 +533,7 @@ export function KathaBargeStudio() {
           );
         }
 
+        setLiveHeardTranscript(null);
         setPrismScores(data.prismScores);
         setPrismLatencyMs(data.prismLatencyMs);
         setPrismDirective(data.routingDirective);
@@ -352,12 +544,20 @@ export function KathaBargeStudio() {
           appendTelemetry(data.telemetry);
         }
 
+        const nextDebateIndex =
+          activeTurnIndex + 1 < turns.length ? activeTurnIndex + 1 : 0;
+
         if (data.audioBase64) {
           const replyAudio = new Audio(
             `data:${data.audioMimeType || "audio/mpeg"};base64,${data.audioBase64}`
           );
           replyAudio.playbackRate = playbackRate;
           audioRef.current = replyAudio;
+          replyAudio.onended = () => {
+            if (shouldResumeAfterReply) {
+              resumeDebateFromTurn(nextDebateIndex);
+            }
+          };
           void replyAudio.play().catch(() => {});
         } else if (
           typeof window !== "undefined" &&
@@ -366,13 +566,21 @@ export function KathaBargeStudio() {
         ) {
           const u = new SpeechSynthesisUtterance(data.hostReply);
           u.lang = getLanguageConfig(activeLang).restCode;
+          u.onend = () => {
+            if (shouldResumeAfterReply) {
+              resumeDebateFromTurn(nextDebateIndex);
+            }
+          };
           window.speechSynthesis.cancel();
           window.speechSynthesis.speak(u);
+        } else if (shouldResumeAfterReply) {
+          resumeDebateFromTurn(nextDebateIndex);
         }
 
         return data;
       } catch (err) {
         console.error("Barge-in error:", err);
+        setLiveHeardTranscript(null);
         setStatusNotice(
           err instanceof Error ? err.message : "Failed to score barge-in."
         );
@@ -389,12 +597,14 @@ export function KathaBargeStudio() {
       chapterSummary,
       keyterms,
       playbackRate,
+      resumeDebateFromTurn,
       stopAllPlayback,
       turns,
     ]
   );
 
   const handleStartVoiceBargeIn = useCallback(async () => {
+    wasPlayingBeforeBargeInRef.current = isPlayingRef.current;
     stopAllPlayback();
     setStatusNotice(null);
 
@@ -583,9 +793,9 @@ export function KathaBargeStudio() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FAF8F5] text-[#141413]">
-      {/* TOP BAR: Logo + 10-Language Pill Switcher */}
+      {/* TOP BAR: Logo + Active Language Badge */}
       <header className="sticky top-0 z-30 border-b border-[#E4DDD0] bg-[#FAF8F5]/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 lg:flex-nowrap">
+        <div className="mx-auto flex max-w-[1480px] items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex shrink-0 items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#141413] text-[#FAF8F5] shadow-xs">
               <Headphones className="h-4.5 w-4.5 text-[#E85D04]" />
@@ -601,21 +811,16 @@ export function KathaBargeStudio() {
                 </span>
               </div>
               <p className="hidden text-[11px] text-[#625F58] sm:block">
-                10-Language Book Debate · Sarvam Hackathon
+                10-Language Book Debate · Sarvam Year-End Hackathon
               </p>
             </div>
           </div>
 
-          <LanguageSwitcher
-            activeLanguage={activeLang}
-            isSwitching={isSwitchingLang}
-            onSelect={(lang) => void handleSelectLanguage(lang)}
-          />
-
-          <div className="hidden shrink-0 items-center gap-2 2xl:flex">
-            <span className="font-mono-telemetry flex items-center gap-1 rounded-full border border-[#E4DDD0] bg-white px-2.5 py-1 text-[11px] text-[#625F58]">
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="font-mono-telemetry flex items-center gap-1.5 rounded-full border border-[#E4DDD0] bg-white px-3 py-1 text-[11px] text-[#141413]">
               <Sparkles className="h-3 w-3 text-[#10B981]" />
-              {activeLangConfig.nativeName} · {activeLangConfig.restCode}
+              <span>{activeLangConfig.nativeName}</span>
+              <span className="text-[#625F58]">· {activeLangConfig.restCode}</span>
             </span>
           </div>
         </div>
@@ -645,6 +850,12 @@ export function KathaBargeStudio() {
 
         {/* CENTER STAGE (50% = 6 cols) */}
         <div className="flex flex-col gap-3.5 lg:col-span-6">
+          <LanguageSwitcher
+            activeLanguage={activeLang}
+            isSwitching={isSwitchingLang}
+            onSelect={(lang) => void handleSelectLanguage(lang)}
+          />
+
           <DebateStage
             bookTitle={activeBook.title}
             bookSubtitle={activeBook.subtitle}
@@ -655,12 +866,18 @@ export function KathaBargeStudio() {
             isPlaying={isPlaying}
             isInterrupting={isInterrupting}
             isSwitchingLang={isSwitchingLang}
+            liveHeardTranscript={liveHeardTranscript}
             lastBargeIn={lastBargeIn}
             onSelectTurn={(idx) => {
               setActiveTurnIndex(idx);
               if (isPlaying) {
                 void playTurnAt(idx, turns, activeLang);
               }
+            }}
+            onResumeDebate={() => {
+              const nextIdx =
+                activeTurnIndex + 1 < turns.length ? activeTurnIndex + 1 : 0;
+              resumeDebateFromTurn(nextIdx);
             }}
           />
 
