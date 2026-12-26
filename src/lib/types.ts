@@ -8,7 +8,8 @@ export type SupportedLanguageKey =
   | "or"
   | "pa"
   | "ta"
-  | "te";
+  | "te"
+  | "en";
 
 export type SarvamApiType =
   | "rest_stt"
@@ -17,8 +18,14 @@ export type SarvamApiType =
   | "doc_ai"
   | "dictate"
   | "realtime_stt"
+  | "document_translation"
   | "dubbing"
-  | "llm";
+  | "llm"
+  | "saaras:v4"
+  | "bulbul:v4-flash"
+  | "mayura:v1"
+  | "sarvam-vision-v1"
+  | "dictate-v1-2026-11-05";
 
 export type HostId = "host_a" | "host_b";
 

@@ -266,6 +266,30 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
       },
     },
   },
+  {
+    key: "en",
+    shortCode: "EN",
+    englishName: "English",
+    nativeName: "English (IN)",
+    scriptFamily: "Latin",
+    codeMixLabel: "Indian English",
+    restCode: "en-IN",
+    realtimeCode: "en-IN",
+    hosts: {
+      host_a: {
+        name: "Rohan",
+        speakerId: "shubh_enhi_companion",
+        pace: 1.03,
+        pitch: -0.04,
+      },
+      host_b: {
+        name: "Ananya",
+        speakerId: "ishita_enhi_companion",
+        pace: 1.06,
+        pitch: 0.06,
+      },
+    },
+  },
 ];
 
 const LANG_MAP = new Map<SupportedLanguageKey, LanguageConfig>(
@@ -305,6 +329,9 @@ const ALIAS_TO_KEY: Record<string, SupportedLanguageKey> = {
   te: "te",
   "te-in": "te",
   telugu: "te",
+  en: "en",
+  "en-in": "en",
+  english: "en",
 };
 
 export function normalizeLanguageKey(
@@ -323,11 +350,11 @@ export function getLanguageConfig(
 }
 
 /**
- * Central 10-Language Router resolving Sarvam's Odia od-IN vs or-IN split
+ * Central 10-Language (+ en-IN) Router resolving Sarvam's Odia od-IN vs or-IN split
  * and API-specific language code requirements.
  *
- * - rest_stt (Saaras V4 REST), tts (Bulbul V4 Flash), mayura (Mayura v1), doc_ai (Sarvam Vision v1) -> uses `od-IN` for Odia
- * - dictate (Dictate v1), realtime_stt (Saaras streaming), dubbing -> uses `or-IN` for Odia
+ * - rest_stt (saaras:v4), tts (bulbul:v4-flash), mayura (mayura:v1), doc_ai (sarvam-vision-v1) -> uses `od-IN` for Odia
+ * - dictate (dictate-v1-2026-11-05), realtime_stt, document_translation, dubbing -> uses `or-IN` for Odia
  */
 export function getSarvamLangCode(
   lang: SupportedLanguageKey | string,
@@ -336,13 +363,19 @@ export function getSarvamLangCode(
   const config = getLanguageConfig(lang);
   switch (apiType) {
     case "dictate":
+    case "dictate-v1-2026-11-05":
     case "realtime_stt":
+    case "document_translation":
     case "dubbing":
       return config.realtimeCode;
     case "rest_stt":
+    case "saaras:v4":
     case "tts":
+    case "bulbul:v4-flash":
     case "mayura":
+    case "mayura:v1":
     case "doc_ai":
+    case "sarvam-vision-v1":
     case "llm":
     default:
       return config.restCode;
