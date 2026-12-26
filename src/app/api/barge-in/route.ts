@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPresetById } from "@/data/presets";
+import { chunkEmbeddingCache } from "@/lib/cache";
 import { normalizeLanguageKey } from "@/lib/languages";
 import {
+  determinePrismDirective,
   embedWithGemma,
   generateBargeInReply,
+  hasSarvamApiKey,
   scoreWithPrism,
   synthesizeSpeechWithBulbul,
   transcribeWithSaaras,
@@ -40,7 +43,8 @@ export async function POST(req: NextRequest) {
       currentTurnText = String(form.get("currentTurnText") || "");
       excerptMarkdown = String(form.get("excerptMarkdown") || "");
       language = normalizeLanguageKey(String(form.get("language") || "hi"));
-      synthesizeAudio = String(form.get("synthesizeAudio") ?? "true") !== "false";
+      synthesizeAudio =
+        String(form.get("synthesizeAudio") ?? "true") !== "false";
 
       try {
         const rawKeyterms = form.get("keyterms");
@@ -86,7 +90,10 @@ export async function POST(req: NextRequest) {
 
     if (!userTranscript) {
       return NextResponse.json(
-        { error: "Please provide a spoken audio clip or typed counter-argument." },
+        {
+          error:
+            "Please provide a spoken audio clip or typed counter-argument.",
+        },
         { status: 400 }
       );
     }
@@ -98,83 +105,89 @@ export async function POST(req: NextRequest) {
       preset?.chunks ??
       (excerptMarkdown ? chunkMarkdownText(excerptMarkdown) : []);
 
-    // Run EmbeddingGemma 2 retrieval (cached chunk vectors + query vector) in parallel with Sarvam Prism!
-    const { chunkEmbeddingCache } = await import("@/lib/cache");
-    const { hasSarvamApiKey } = await import("@/lib/sarvam");
-
-    let chunksWithEmbeddings = baseChunks;
-    let queryEmbedding: number[] | undefined;
-
-    if (hasSarvamApiKey() && baseChunks.length > 0) {
-      let cachedVecs = chunkEmbeddingCache.get(bookId);
-      const needsChunkEmbeds = !cachedVecs && !baseChunks[0]?.embedding;
-
-      const [chunkEmbedRes, queryEmbedRes] = await Promise.all([
-        needsChunkEmbeds
-          ? embedWithGemma({
-              inputs: baseChunks.map((c) => c.content),
-              mode: "document",
-              title: resolvedTitle,
-            })
-          : Promise.resolve(null),
-        embedWithGemma({
-          inputs: [userTranscript],
-          mode: "query",
-        }),
-      ]);
-
-      if (chunkEmbedRes) {
-        telemetry.push(chunkEmbedRes.telemetry);
-        if (chunkEmbedRes.result.embeddings.length === baseChunks.length) {
-          cachedVecs = chunkEmbedRes.result.embeddings;
-          chunkEmbeddingCache.set(bookId, cachedVecs);
-        }
-      }
-      if (queryEmbedRes.telemetry.status === "live") {
-        telemetry.push(queryEmbedRes.telemetry);
-        queryEmbedding = queryEmbedRes.result.embeddings[0];
-      }
-      if (cachedVecs) {
-        chunksWithEmbeddings = baseChunks.map((c, idx) => ({
-          ...c,
-          embedding: cachedVecs![idx],
-        }));
-      }
-    }
-
-    // Retrieve top-2 grounded chunks (cosine similarity + lexical hybrid)
-    const topChunks = retrieveTopChunks(
+    // Fast hybrid chunk retrieval using cached embeddings if already warmed
+    const cachedVecs = chunkEmbeddingCache.get(bookId);
+    const chunksWithCachedEmbeddings = cachedVecs
+      ? baseChunks.map((c, idx) => ({ ...c, embedding: cachedVecs[idx] }))
+      : baseChunks;
+    const initialTopChunks = retrieveTopChunks(
       userTranscript,
-      chunksWithEmbeddings,
-      queryEmbedding,
+      chunksWithCachedEmbeddings,
+      undefined,
       2
     );
-    const groundedContext = topChunks
+    const groundedContext = initialTopChunks
       .map((c) => `[${c.section}] ${c.content}`)
       .join("\n\n");
 
-    const prismRes = await scoreWithPrism({
-      bookTitle: resolvedTitle,
-      chapterSummary: resolvedSummary,
-      currentTurnText,
-      groundedContext,
-      userTranscript,
-    });
+    const needsChunkEmbeds =
+      hasSarvamApiKey() &&
+      baseChunks.length > 0 &&
+      !cachedVecs &&
+      !baseChunks[0]?.embedding;
+
+    // Immediately after transcription, run in parallel:
+    // 1) sarvam-prism (/v2/systemone) comprehension probabilities
+    // 2) sarvam-105b-conversations punchy host comeback grounded in book chunks
+    // 3) embeddinggemma-2 vector grounding / cache warming
+    const [prismRes, replyRes, chunkEmbedRes, queryEmbedRes] = await Promise.all([
+      scoreWithPrism({
+        bookTitle: resolvedTitle,
+        chapterSummary: resolvedSummary,
+        currentTurnText,
+        groundedContext,
+        userTranscript,
+      }),
+      generateBargeInReply({
+        bookTitle: resolvedTitle,
+        language,
+        userTranscript,
+        topChunks: initialTopChunks,
+        currentTurnText,
+      }),
+      needsChunkEmbeds
+        ? embedWithGemma({
+            inputs: baseChunks.map((c) => c.content),
+            mode: "document",
+            title: resolvedTitle,
+          })
+        : Promise.resolve(null),
+      hasSarvamApiKey() && baseChunks.length > 0
+        ? embedWithGemma({
+            inputs: [userTranscript],
+            mode: "query",
+          })
+        : Promise.resolve(null),
+    ]);
 
     telemetry.push(prismRes.telemetry);
-
-    // Step 3: Steer Sarvam 105B Conversations using Prism probabilities + citation
-    const replyRes = await generateBargeInReply({
-      bookTitle: resolvedTitle,
-      language,
-      userTranscript,
-      prismScores: prismRes.result,
-      topChunks,
-      currentTurnText,
-    });
     telemetry.push(replyRes.telemetry);
 
-    // Step 4: Synthesize host comeback with Bulbul V4 Flash
+    let finalTopChunks = initialTopChunks;
+    if (chunkEmbedRes) {
+      telemetry.push(chunkEmbedRes.telemetry);
+      if (chunkEmbedRes.result.embeddings.length === baseChunks.length) {
+        chunkEmbeddingCache.set(bookId, chunkEmbedRes.result.embeddings);
+      }
+    }
+    if (queryEmbedRes && queryEmbedRes.telemetry.status === "live") {
+      telemetry.push(queryEmbedRes.telemetry);
+      const latestVecs = chunkEmbeddingCache.get(bookId);
+      const embeddedChunks = latestVecs
+        ? baseChunks.map((c, idx) => ({ ...c, embedding: latestVecs[idx] }))
+        : chunksWithCachedEmbeddings;
+      finalTopChunks = retrieveTopChunks(
+        userTranscript,
+        embeddedChunks,
+        queryEmbedRes.result.embeddings[0],
+        2
+      );
+    }
+
+    const prismRouting = determinePrismDirective(prismRes.result);
+    const citationChunk = finalTopChunks[0];
+
+    // Synthesize host comeback with Bulbul V4 Flash
     let audioBase64: string | undefined;
     let audioMimeType: string | undefined;
 
@@ -195,11 +208,16 @@ export async function POST(req: NextRequest) {
       userTranscript,
       prismScores: prismRes.result,
       prismLatencyMs: prismRes.telemetry.latency_ms,
-      routingDirective: replyRes.result.routingDirective,
+      routingDirective: prismRouting.directive,
       hostSpeaker: replyRes.result.hostSpeaker,
       hostSpeakerName: replyRes.result.hostSpeakerName,
       hostReply: replyRes.result.hostReply,
-      citation: replyRes.result.citation,
+      citation: citationChunk
+        ? {
+            section: citationChunk.section,
+            quote: citationChunk.content.slice(0, 200) + "...",
+          }
+        : replyRes.result.citation,
       audioBase64,
       audioMimeType,
       telemetry,
@@ -211,7 +229,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Failed to process barge-in",
+          error instanceof Error
+            ? error.message
+            : "Failed to process barge-in",
       },
       { status: 500 }
     );

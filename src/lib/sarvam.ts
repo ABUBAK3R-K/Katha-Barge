@@ -71,7 +71,7 @@ function stripJsonFences(raw: string): string {
 }
 
 // ============================================================================
-// PRODUCT #1: Sarvam 105B (Debate Script + 15 Keyterms) & 105B Conversations
+// PRODUCT #1: Sarvam 105B (Debate Script + 30-50 Keyterms) & 105B Conversations
 // ============================================================================
 
 export async function generateDebateWithSarvam105B(params: {
@@ -95,6 +95,12 @@ export async function generateDebateWithSarvam105B(params: {
       };
     }
 
+    const scriptInstruction =
+      params.language === "en"
+        ? "Write natural, crisp Indian English in Latin script."
+        : `Write ALL ${langConfig.englishName} words in NATIVE ${langConfig.scriptFamily} script, and keep English technical/book terms in Latin script!
+NEVER write Romanized Indic words (e.g. do NOT write "Aapka point sahi hai"; write "आपका point सही है").`;
+
     const systemPrompt = `You are the showrunner for Katha-Barge, an opinionated 2-host Indian book-debate podcast.
 Generate a sharp, engaging 6-turn debate between:
 - Host A (${langConfig.hosts.host_a.name}, role: "Advocate"): Defends the author's core thesis with real Indian context.
@@ -102,16 +108,15 @@ Generate a sharp, engaging 6-turn debate between:
 
 CRITICAL LANGUAGE & SCRIPT RULE:
 Target language: ${langConfig.englishName} (${targetCode}, style: ${langConfig.codeMixLabel}).
-Write ALL ${langConfig.englishName} words in NATIVE ${langConfig.scriptFamily} script, and keep English technical/book terms in Latin script!
-NEVER write Romanized Indic words (e.g. do NOT write "Aapka point sahi hai"; write "आपका point सही है").
+${scriptInstruction}
 Keep each turn crisp (2-3 punchy sentences, ~30-50 words) so Bulbul V4 Flash speaks it naturally.
 
-Also extract exactly 15 high-signal chapter keyterms (names, concepts, frameworks) for Saaras V4 speech recognition prompting.
+Also extract 30 to 40 high-signal chapter keyterms (proper nouns, authors, concepts, frameworks, technical terms) for Saaras V4 speech recognition prompting.
 
 Return STRICT JSON matching this schema:
 {
   "summary": "2-sentence concise summary of the excerpt in English",
-  "keyterms": ["term1", "term2", "...15 total"],
+  "keyterms": ["term1", "term2", "...30 to 40 total"],
   "turns": [
     {
       "speaker": "host_a",
@@ -173,7 +178,10 @@ Alternate host_a, host_b, host_a, host_b, host_a, host_b for exactly 6 turns.`;
       };
     });
 
-    const keyterms = (parsed.keyterms || []).slice(0, 15);
+    const keyterms = (parsed.keyterms || [])
+      .map((k) => String(k).trim())
+      .filter(Boolean)
+      .slice(0, 50);
     return {
       data: {
         turns,
@@ -198,7 +206,7 @@ function buildFallbackDebate(params: {
     .replace(/[#*_`>-]/g, " ")
     .split(/\s+/)
     .filter((w) => w.length > 5);
-  const uniqueTerms = Array.from(new Set(words)).slice(0, 15);
+  const uniqueTerms = Array.from(new Set(words)).slice(0, 32);
   const keyterms =
     uniqueTerms.length >= 6
       ? uniqueTerms
@@ -454,7 +462,7 @@ export async function generateBargeInReply(params: {
   bookTitle: string;
   language: SupportedLanguageKey;
   userTranscript: string;
-  prismScores: PrismScores;
+  prismScores?: PrismScores;
   topChunks: BookChunk[];
   currentTurnText: string;
 }): Promise<{
@@ -462,15 +470,16 @@ export async function generateBargeInReply(params: {
     hostSpeaker: HostId;
     hostSpeakerName: string;
     hostReply: string;
-    routingDirective: PrismRoutingDirective;
+    routingDirective?: PrismRoutingDirective;
     citation?: { section: string; quote: string };
   };
   telemetry: TelemetryEvent;
 }> {
   const langConfig = getLanguageConfig(params.language);
-  const { directive, targetHost, instruction } = determinePrismDirective(
-    params.prismScores
-  );
+  const resolvedDirective = params.prismScores
+    ? determinePrismDirective(params.prismScores)
+    : null;
+  const targetHost: HostId = resolvedDirective?.targetHost ?? "host_b";
   const hostName = langConfig.hosts[targetHost].name;
   const targetCode = getSarvamLangCode(params.language, "llm");
   const topChunk = params.topChunks[0];
@@ -480,9 +489,13 @@ export async function generateBargeInReply(params: {
     "/v2/chat/completions",
     async () => {
       if (!hasSarvamApiKey()) {
+        const fallbackDirective =
+          resolvedDirective?.directive ??
+          determinePrismDirective(heuristicPrismScores(params.userTranscript))
+            .directive;
         const reply = buildFallbackBargeInReply({
           hostName,
-          directive,
+          directive: fallbackDirective,
           language: params.language,
           topChunk,
         });
@@ -491,7 +504,7 @@ export async function generateBargeInReply(params: {
             hostSpeaker: targetHost,
             hostSpeakerName: hostName,
             hostReply: reply,
-            routingDirective: directive,
+            routingDirective: fallbackDirective,
             citation: topChunk
               ? {
                   section: topChunk.section,
@@ -500,7 +513,7 @@ export async function generateBargeInReply(params: {
               : undefined,
           },
           status: "fallback",
-          detail: `Directive: ${directive} (preview fallback)`,
+          detail: `Directive: ${fallbackDirective} (preview fallback)`,
         };
       }
 
@@ -508,19 +521,32 @@ export async function generateBargeInReply(params: {
         .map((c) => `[${c.section}] ${c.content}`)
         .join("\n\n");
 
+      const steeringBlock = resolvedDirective
+        ? `Prism Telemetry Scores (0-1):
+- surface_recall: ${params.prismScores!.surface_recall.toFixed(2)}
+- deep_synthesis: ${params.prismScores!.deep_synthesis.toFixed(2)}
+- core_misconception: ${params.prismScores!.core_misconception.toFixed(2)}
+- ready_for_boss_fight: ${params.prismScores!.ready_for_boss_fight.toFixed(2)}
+
+STEERING DIRECTIVE (${resolvedDirective.directive}): ${resolvedDirective.instruction}`
+        : `STEERING RULE (Parallel Live Barge-In):
+1. Check the listener's interruption against the Grounded Book Excerpt.
+2. If it contains a misconception or contradicts the author, politely interrupt and correct it while citing the exact section name.
+3. If it shows deep synthesis, concede the sharp point and escalate to a harder real-world edge case.
+4. Otherwise, acknowledge the recall and ask one pointed why/how follow-up question.`;
+
+      const languageRule =
+        params.language === "en"
+          ? `Respond in natural Indian English (${targetCode}) in Latin script.`
+          : `Respond in ${langConfig.englishName} (${targetCode}, ${langConfig.codeMixLabel}) using NATIVE ${langConfig.scriptFamily} script for Indic words and Latin script ONLY for English technical/book terms.`;
+
       const systemPrompt = `You are ${hostName} (${targetHost === "host_a" ? "Advocate" : "Devil's Advocate"}) on the live Katha-Barge podcast discussing "${params.bookTitle}".
 A listener just interrupted (barged in) during the debate!
-Prism Telemetry Scores (0-1):
-- surface_recall: ${params.prismScores.surface_recall.toFixed(2)}
-- deep_synthesis: ${params.prismScores.deep_synthesis.toFixed(2)}
-- core_misconception: ${params.prismScores.core_misconception.toFixed(2)}
-- ready_for_boss_fight: ${params.prismScores.ready_for_boss_fight.toFixed(2)}
-
-STEERING DIRECTIVE (${directive}): ${instruction}
+${steeringBlock}
 
 LANGUAGE RULE:
-Respond in ${langConfig.englishName} (${targetCode}, ${langConfig.codeMixLabel}) using NATIVE ${langConfig.scriptFamily} script for Indic words and Latin script ONLY for English technical/book terms.
-Keep it punchy: 2-3 spoken sentences max (~35-55 words). Cite the grounded excerpt naturally if correcting or escalating.`;
+${languageRule}
+Keep it punchy: 2-3 spoken sentences max (~35-55 words). Cite the grounded book section naturally.`;
 
       const res = await fetch(`${SARVAM_BASE_URL}/v2/chat/completions`, {
         method: "POST",
@@ -554,7 +580,7 @@ Keep it punchy: 2-3 spoken sentences max (~35-55 words). Cite the grounded excer
           hostSpeaker: targetHost,
           hostSpeakerName: hostName,
           hostReply,
-          routingDirective: directive,
+          routingDirective: resolvedDirective?.directive,
           citation: topChunk
             ? {
                 section: topChunk.section,
@@ -563,7 +589,7 @@ Keep it punchy: 2-3 spoken sentences max (~35-55 words). Cite the grounded excer
             : undefined,
         },
         status: "live",
-        detail: `${directive} → ${hostName} (${targetCode})`,
+        detail: `${resolvedDirective?.directive ?? "parallel-comeback"} → ${hostName} (${targetCode})`,
       };
     }
   );
@@ -799,7 +825,7 @@ export async function synthesizeSpeechWithBulbul(params: {
 }
 
 // ============================================================================
-// DAY 2-3 TYPED ADAPTERS / STUBS: Saaras V4, Vision v1, Dictate v1, Gemma-2
+// PRODUCTS #5-8: Saaras V4, Vision v1, Dictate v1, Token Factory Gemma-2
 // ============================================================================
 
 export async function transcribeWithSaaras(params: {
