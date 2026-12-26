@@ -80,6 +80,7 @@ export function KathaBargeStudio() {
   const mediaChunksRef = useRef<BlobPart[]>([]);
   const marginaliaInputRef = useRef<HTMLInputElement | null>(null);
   const isPlayingRef = useRef(false);
+  const playbackGenerationRef = useRef(0);
   const wasPlayingBeforeBargeInRef = useRef(false);
   const clientTtsCacheRef = useRef<
     Map<string, { audioBase64: string; mimeType: string; speakerId: string }>
@@ -100,12 +101,15 @@ export function KathaBargeStudio() {
     setTelemetry((prev) => [...prev.slice(-40), ...events]);
   }, []);
 
-  const stopAllPlayback = useCallback(() => {
-    setIsPlaying(false);
-    isPlayingRef.current = false;
+  const disposeCurrentAudio = useCallback(() => {
     if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = "";
+      const current = audioRef.current;
+      current.onended = null;
+      current.onerror = null;
+      try {
+        current.pause();
+      } catch {}
+      audioRef.current = null;
     }
     if (previewTimerRef.current) {
       clearTimeout(previewTimerRef.current);
@@ -115,6 +119,13 @@ export function KathaBargeStudio() {
       window.speechSynthesis.cancel();
     }
   }, []);
+
+  const stopAllPlayback = useCallback(() => {
+    playbackGenerationRef.current += 1;
+    setIsPlaying(false);
+    isPlayingRef.current = false;
+    disposeCurrentAudio();
+  }, [disposeCurrentAudio]);
 
   const fetchTurnAudio = useCallback(
     async (
@@ -189,6 +200,9 @@ export function KathaBargeStudio() {
         return;
       }
 
+      const gen = ++playbackGenerationRef.current;
+      disposeCurrentAudio();
+
       const resolvedBookId = bookIdOverride || activeBook.id;
       const turn = currentTurns[index];
       setActiveTurnIndex(index);
@@ -200,7 +214,9 @@ export function KathaBargeStudio() {
           appendTelemetry([data.telemetry]);
         }
 
-        if (!isPlayingRef.current) return;
+        if (!isPlayingRef.current || playbackGenerationRef.current !== gen) {
+          return;
+        }
 
         // Prefetch the next turn silently while current turn plays for gapless host handoff
         if (index + 1 < currentTurns.length) {
@@ -220,7 +236,9 @@ export function KathaBargeStudio() {
           audioRef.current = audio;
 
           audio.onended = () => {
-            if (!isPlayingRef.current) return;
+            if (!isPlayingRef.current || playbackGenerationRef.current !== gen) {
+              return;
+            }
             if (index + 1 < currentTurns.length) {
               void playTurnAt(index + 1, currentTurns, lang, resolvedBookId);
             } else {
@@ -229,10 +247,25 @@ export function KathaBargeStudio() {
           };
 
           audio.onerror = () => {
+            if (playbackGenerationRef.current !== gen) return;
             stopAllPlayback();
           };
 
-          await audio.play();
+          try {
+            await audio.play();
+          } catch (playErr) {
+            // Expected when user pauses, switches book/turn, or barges in while play() is pending
+            if (
+              playErr instanceof DOMException &&
+              playErr.name === "AbortError"
+            ) {
+              return;
+            }
+            if (playbackGenerationRef.current !== gen || !isPlayingRef.current) {
+              return;
+            }
+            throw playErr;
+          }
         } else {
           // Graceful local UI preview fallback when SARVAM_API_KEY is not set
           const langCode = getLanguageConfig(lang).restCode;
@@ -242,7 +275,9 @@ export function KathaBargeStudio() {
             utterance.rate = playbackRate;
             utterance.pitch = turn.speaker === "host_a" ? 0.95 : 1.12;
             utterance.onend = () => {
-              if (!isPlayingRef.current) return;
+              if (!isPlayingRef.current || playbackGenerationRef.current !== gen) {
+                return;
+              }
               if (index + 1 < currentTurns.length) {
                 void playTurnAt(index + 1, currentTurns, lang, resolvedBookId);
               } else {
@@ -256,7 +291,9 @@ export function KathaBargeStudio() {
               ((turn.durationHintSec ?? 7) * 1000) / playbackRate
             );
             previewTimerRef.current = setTimeout(() => {
-              if (!isPlayingRef.current) return;
+              if (!isPlayingRef.current || playbackGenerationRef.current !== gen) {
+                return;
+              }
               if (index + 1 < currentTurns.length) {
                 void playTurnAt(index + 1, currentTurns, lang, resolvedBookId);
               } else {
@@ -266,16 +303,22 @@ export function KathaBargeStudio() {
           }
         }
       } catch (err) {
-        console.error("Playback error:", err);
-        setStatusNotice("Audio playback paused — check telemetry strip.");
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        console.warn("Playback error:", err);
+        setStatusNotice("Audio playback paused — click Play to resume.");
         stopAllPlayback();
       } finally {
-        setIsLoadingAudio(false);
+        if (playbackGenerationRef.current === gen) {
+          setIsLoadingAudio(false);
+        }
       }
     },
     [
       activeBook.id,
       appendTelemetry,
+      disposeCurrentAudio,
       fetchTurnAudio,
       playbackRate,
       stopAllPlayback,
@@ -288,9 +331,17 @@ export function KathaBargeStudio() {
     } else {
       setIsPlaying(true);
       isPlayingRef.current = true;
-      void playTurnAt(activeTurnIndex, turns, activeLang);
+      void playTurnAt(activeTurnIndex, turns, activeLang, activeBook.id);
     }
-  }, [activeLang, activeTurnIndex, isPlaying, playTurnAt, stopAllPlayback, turns]);
+  }, [
+    activeBook.id,
+    activeLang,
+    activeTurnIndex,
+    isPlaying,
+    playTurnAt,
+    stopAllPlayback,
+    turns,
+  ]);
 
   const handleSelectLanguage = useCallback(
     async (newLang: SupportedLanguageKey) => {
