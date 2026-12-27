@@ -7,6 +7,7 @@ export interface LanguageConfig {
   nativeName: string;
   scriptFamily: string;
   codeMixLabel: string;
+  pureLabel: string;
   restCode: string; // Saaras V4 REST, Bulbul V4, Mayura, Document AI
   realtimeCode: string; // Dictate, Realtime STT, Dubbing
   hosts: {
@@ -25,6 +26,11 @@ export interface LanguageConfig {
   };
 }
 
+/**
+ * Verified native-accented Male (host_a) and Female (host_b) speaker IDs
+ * from the live `bulbul:v4-flash` catalog, all configured with pace = 1.0
+ * (playback speed 0.25x-2x is applied strictly client-side with preservesPitch).
+ */
 export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
   {
     key: "hi",
@@ -33,20 +39,21 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "हिन्दी",
     scriptFamily: "Devanagari",
     codeMixLabel: "Hinglish",
+    pureLabel: "शुद्ध हिन्दी",
     restCode: "hi-IN",
     realtimeCode: "hi-IN",
     hosts: {
       host_a: {
         name: "Aarav",
         speakerId: "aditya_hi_conversational",
-        pace: 1.04,
-        pitch: -0.05,
+        pace: 1.0,
+        pitch: -0.04,
       },
       host_b: {
-        name: "Meera",
-        speakerId: "aparna_hi_customer",
-        pace: 1.08,
-        pitch: 0.08,
+        name: "Kavya",
+        speakerId: "kavya_hi_conversational",
+        pace: 1.0,
+        pitch: 0.05,
       },
     },
   },
@@ -57,20 +64,21 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "বাংলা",
     scriptFamily: "Bengali",
     codeMixLabel: "Benglish",
+    pureLabel: "সহজ বাংলা",
     restCode: "bn-IN",
     realtimeCode: "bn-IN",
     hosts: {
       host_a: {
-        name: "Anirban",
-        speakerId: "anand_hi_documentary",
-        pace: 1.02,
-        pitch: -0.05,
+        name: "Arnab",
+        speakerId: "arnab_bn_conversation",
+        pace: 1.0,
+        pitch: -0.04,
       },
       host_b: {
-        name: "Sohini",
-        speakerId: "roopa_hi_companion",
-        pace: 1.06,
-        pitch: 0.06,
+        name: "Roopa",
+        speakerId: "roopa_bn_conversational",
+        pace: 1.0,
+        pitch: 0.05,
       },
     },
   },
@@ -81,19 +89,20 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "ગુજરાતી",
     scriptFamily: "Gujarati",
     codeMixLabel: "Gujlish",
+    pureLabel: "સરળ ગુજરાતી",
     restCode: "gu-IN",
     realtimeCode: "gu-IN",
     hosts: {
       host_a: {
-        name: "Devansh",
-        speakerId: "shubh_enhi_companion",
-        pace: 1.04,
-        pitch: -0.05,
+        name: "Bhavik",
+        speakerId: "bhavik_gu_conversation",
+        pace: 1.0,
+        pitch: -0.04,
       },
       host_b: {
         name: "Pooja",
         speakerId: "pooja_gu_conversational",
-        pace: 1.05,
+        pace: 1.0,
         pitch: 0.05,
       },
     },
@@ -105,20 +114,21 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "ಕನ್ನಡ",
     scriptFamily: "Kannada",
     codeMixLabel: "Kanglish",
+    pureLabel: "ಸರಳ ಕನ್ನಡ",
     restCode: "kn-IN",
     realtimeCode: "kn-IN",
     hosts: {
       host_a: {
-        name: "Karthik",
-        speakerId: "anand_hi_documentary",
-        pace: 1.03,
-        pitch: -0.05,
+        name: "Chetan",
+        speakerId: "chetan_kn_conversation",
+        pace: 1.0,
+        pitch: -0.04,
       },
       host_b: {
-        name: "Divya",
-        speakerId: "ishita_enhi_companion",
-        pace: 1.06,
-        pitch: 0.06,
+        name: "Chaitra",
+        speakerId: "chaitra_kn_conversation",
+        pace: 1.0,
+        pitch: 0.05,
       },
     },
   },
@@ -129,20 +139,21 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "മലയാളം",
     scriptFamily: "Malayalam",
     codeMixLabel: "Manglish",
+    pureLabel: "ലളിത മലയാളം",
     restCode: "ml-IN",
     realtimeCode: "ml-IN",
     hosts: {
       host_a: {
-        name: "Sreejith",
-        speakerId: "sreejith_ml_customer",
-        pace: 1.02,
+        name: "Midhun",
+        speakerId: "midhun_ml_companion",
+        pace: 1.0,
         pitch: -0.04,
       },
       host_b: {
-        name: "Lakshmi",
-        speakerId: "roopa_hi_companion",
-        pace: 1.05,
-        pitch: 0.08,
+        name: "Anagha",
+        speakerId: "anagha_ml_companion",
+        pace: 1.0,
+        pitch: 0.05,
       },
     },
   },
@@ -153,19 +164,20 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "मराठी",
     scriptFamily: "Devanagari",
     codeMixLabel: "Minglish",
+    pureLabel: "सोपी मराठी",
     restCode: "mr-IN",
     realtimeCode: "mr-IN",
     hosts: {
       host_a: {
-        name: "Soham",
-        speakerId: "soham_mr_narration",
-        pace: 1.04,
-        pitch: -0.05,
+        name: "Nilesh",
+        speakerId: "nilesh_mr_conversation",
+        pace: 1.0,
+        pitch: -0.04,
       },
       host_b: {
-        name: "Neha",
-        speakerId: "neha_mr_narration",
-        pace: 1.06,
+        name: "Ishita",
+        speakerId: "ishita_mr_conversational",
+        pace: 1.0,
         pitch: 0.05,
       },
     },
@@ -177,19 +189,20 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "ଓଡ଼ିଆ",
     scriptFamily: "Odia",
     codeMixLabel: "Odia-Mix",
+    pureLabel: "ସରଳ ଓଡ଼ିଆ",
     restCode: "od-IN", // CRITICAL: od-IN for REST STT/TTS/Mayura/DocAI
     realtimeCode: "or-IN", // CRITICAL: or-IN for Dictate/Realtime/Dubbing
     hosts: {
       host_a: {
-        name: "Subham",
-        speakerId: "anand_hi_documentary",
-        pace: 1.02,
+        name: "Debasish",
+        speakerId: "debasish_or_narration",
+        pace: 1.0,
         pitch: -0.04,
       },
       host_b: {
         name: "Ipsita",
         speakerId: "ipsita_or_customer",
-        pace: 1.05,
+        pace: 1.0,
         pitch: 0.05,
       },
     },
@@ -201,20 +214,21 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "ਪੰਜਾਬੀ",
     scriptFamily: "Gurmukhi",
     codeMixLabel: "Punglish",
+    pureLabel: "ਸਰਲ ਪੰਜਾਬੀ",
     restCode: "pa-IN",
     realtimeCode: "pa-IN",
     hosts: {
       host_a: {
         name: "Anand",
-        speakerId: "anand_pa_customer",
-        pace: 1.04,
+        speakerId: "anand_pa_conversation",
+        pace: 1.0,
         pitch: -0.04,
       },
       host_b: {
-        name: "Simran",
-        speakerId: "ishita_enhi_companion",
-        pace: 1.07,
-        pitch: 0.07,
+        name: "Harpreet",
+        speakerId: "harpreet_pa_narration",
+        pace: 1.0,
+        pitch: 0.05,
       },
     },
   },
@@ -225,20 +239,21 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "தமிழ்",
     scriptFamily: "Tamil",
     codeMixLabel: "Tanglish",
+    pureLabel: "எளிய தமிழ்",
     restCode: "ta-IN",
     realtimeCode: "ta-IN",
     hosts: {
       host_a: {
-        name: "Gokul",
-        speakerId: "gokul_ta_narration",
-        pace: 1.02,
-        pitch: -0.05,
+        name: "Arun",
+        speakerId: "arun_ta_customer",
+        pace: 1.0,
+        pitch: -0.04,
       },
       host_b: {
-        name: "Vijay",
-        speakerId: "vijay_ta_narration",
-        pace: 1.08,
-        pitch: 0.08,
+        name: "Meenakshi",
+        speakerId: "meenakshi_ta_narration",
+        pace: 1.0,
+        pitch: 0.05,
       },
     },
   },
@@ -249,19 +264,20 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "తెలుగు",
     scriptFamily: "Telugu",
     codeMixLabel: "Tenglish",
+    pureLabel: "సరళ తెలుగు",
     restCode: "te-IN",
     realtimeCode: "te-IN",
     hosts: {
       host_a: {
         name: "Tarun",
         speakerId: "tarun_te_narration",
-        pace: 1.03,
-        pitch: -0.05,
+        pace: 1.0,
+        pitch: -0.04,
       },
       host_b: {
         name: "Kavitha",
         speakerId: "kavitha_te_conversation",
-        pace: 1.06,
+        pace: 1.0,
         pitch: 0.05,
       },
     },
@@ -273,20 +289,21 @@ export const SUPPORTED_LANGUAGES: LanguageConfig[] = [
     nativeName: "English (IN)",
     scriptFamily: "Latin",
     codeMixLabel: "Indian English",
+    pureLabel: "Indian English",
     restCode: "en-IN",
     realtimeCode: "en-IN",
     hosts: {
       host_a: {
         name: "Rohan",
-        speakerId: "shubh_enhi_companion",
-        pace: 1.03,
-        pitch: -0.04,
+        speakerId: "shubh_en_audiobook",
+        pace: 1.0,
+        pitch: 0,
       },
       host_b: {
-        name: "Ananya",
-        speakerId: "ishita_enhi_companion",
-        pace: 1.06,
-        pitch: 0.06,
+        name: "Aditi",
+        speakerId: "simran_en_conversation",
+        pace: 1.0,
+        pitch: 0,
       },
     },
   },

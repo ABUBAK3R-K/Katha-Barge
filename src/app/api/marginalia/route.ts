@@ -1,13 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeLanguageKey } from "@/lib/languages";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { dictateWithSarvam } from "@/lib/sarvam";
+import { parseKeytermsSafe, readJsonBodySafe } from "@/lib/security";
 
-/**
- * Day 3 Route: Sarvam Dictate (`dictate-v1-2026-11-05` via `POST /v2/dictate`)
- * Accepts either multipart audio (`audio` file) or JSON text fallback (`text`).
- * Note: Uses `or-IN` for Odia via `getSarvamLangCode(lang, "dictate")`.
- */
+export const maxDuration = 30;
+const MAX_AUDIO_BYTES = 3_500_000;
+
 export async function POST(req: NextRequest) {
+  const rl = checkRateLimit(req, "marginalia", 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
+      { status: 429 }
+    );
+  }
+
   try {
     const contentType = req.headers.get("content-type") || "";
     let rawText = "";
@@ -18,30 +26,45 @@ export async function POST(req: NextRequest) {
     let keyterms: string[] = [];
 
     if (contentType.includes("multipart/form-data")) {
-      const form = await req.formData();
-      const audioFile = form.get("audio") as File | null;
-      language = normalizeLanguageKey(String(form.get("language") || "hi"));
-      rawText = String(form.get("text") || "").trim();
-
+      let form: FormData;
       try {
-        const rawTerms = form.get("keyterms");
-        if (typeof rawTerms === "string" && rawTerms.trim()) {
-          keyterms = JSON.parse(rawTerms);
-        }
+        form = await req.formData();
       } catch {
-        keyterms = [];
+        return NextResponse.json(
+          { error: "Invalid multipart form data." },
+          { status: 400 }
+        );
       }
 
+      const audioFile = form.get("audio") as File | null;
+      language = normalizeLanguageKey(String(form.get("language") || "hi"));
+      rawText = String(form.get("text") || "").trim().slice(0, 1500);
+      keyterms = parseKeytermsSafe(form.get("keyterms"));
+
       if (audioFile && audioFile.size > 0) {
+        if (audioFile.size > MAX_AUDIO_BYTES) {
+          return NextResponse.json(
+            { error: "Voice note exceeds 3.5 MB limit." },
+            { status: 413 }
+          );
+        }
         audioBuffer = Buffer.from(await audioFile.arrayBuffer());
         filename = audioFile.name || "marginalia.webm";
         mimeType = audioFile.type || "audio/webm";
       }
     } else {
-      const body = await req.json();
-      rawText = String(body?.text || "").trim();
-      language = normalizeLanguageKey(body?.language);
-      keyterms = Array.isArray(body?.keyterms) ? body.keyterms : [];
+      const parsedBody = await readJsonBodySafe<{
+        text?: string;
+        language?: string;
+        keyterms?: unknown;
+      }>(req);
+      if (!parsedBody.ok) {
+        return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+      }
+      const body = parsedBody.data;
+      rawText = String(body.text || "").trim().slice(0, 1500);
+      language = normalizeLanguageKey(body.language);
+      keyterms = parseKeytermsSafe(body.keyterms);
     }
 
     if (!rawText && (!audioBuffer || audioBuffer.length === 0)) {

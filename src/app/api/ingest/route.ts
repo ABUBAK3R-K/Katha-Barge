@@ -1,18 +1,29 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeLanguageKey } from "@/lib/languages";
+import { checkRateLimit } from "@/lib/rateLimit";
 import {
   embedWithGemma,
   generateDebateWithSarvam105B,
   parseDocumentWithVision,
 } from "@/lib/sarvam";
-import type { BookPreset, TelemetryEvent } from "@/lib/types";
+import { readJsonBodySafe } from "@/lib/security";
+import type { BookPreset, LanguageStyleMode, TelemetryEvent } from "@/lib/types";
 import { chunkMarkdownText } from "@/lib/vector";
 
-/**
- * Day 3 Route: Document AI (`sarvam-vision-v1`) + Token Factory (`embeddinggemma-2`) + `sarvam-105b`
- * Supports immediate .txt/.md parsing and typed `sarvam-vision-v1` stub for PDF/image scans.
- */
+export const maxDuration = 60;
+
+const MAX_UPLOAD_BYTES = 4_000_000;
+const MAX_TEXT_CHARS = 20_000;
+
 export async function POST(req: NextRequest) {
+  const rl = checkRateLimit(req, "ingest", 8, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Too many uploads. Retry in ${rl.retryAfterSec}s.` },
+      { status: 429 }
+    );
+  }
+
   try {
     const contentType = req.headers.get("content-type") || "";
     const telemetry: TelemetryEvent[] = [];
@@ -22,28 +33,66 @@ export async function POST(req: NextRequest) {
     let mimeType = "application/pdf";
     let rawText = "";
     let language = normalizeLanguageKey("hi");
+    let styleMode: LanguageStyleMode = "pure_regional";
 
     if (contentType.includes("multipart/form-data")) {
-      const form = await req.formData();
+      let form: FormData;
+      try {
+        form = await req.formData();
+      } catch {
+        return NextResponse.json(
+          { error: "Invalid multipart form data." },
+          { status: 400 }
+        );
+      }
+
       const file = form.get("file") as File | null;
       language = normalizeLanguageKey(String(form.get("language") || "hi"));
-      rawText = String(form.get("text") || "");
+      styleMode =
+        String(form.get("styleMode") || "pure_regional") === "codemix"
+          ? "codemix"
+          : "pure_regional";
+      rawText = String(form.get("text") || "").slice(0, MAX_TEXT_CHARS);
 
       if (file) {
-        fileName = file.name;
+        if (file.size > MAX_UPLOAD_BYTES) {
+          return NextResponse.json(
+            { error: "Uploaded file exceeds 4 MB limit." },
+            { status: 413 }
+          );
+        }
+        fileName = file.name.slice(0, 120);
         mimeType = file.type || "application/pdf";
         const lower = file.name.toLowerCase();
         if (lower.endsWith(".txt") || lower.endsWith(".md")) {
-          rawText = await file.text();
-        } else {
+          rawText = (await file.text()).slice(0, MAX_TEXT_CHARS);
+        } else if (file.size > 0) {
           fileBuffer = Buffer.from(await file.arrayBuffer());
         }
       }
     } else {
-      const body = await req.json();
-      fileName = String(body?.fileName || "custom-chapter.md");
-      rawText = String(body?.text || "");
-      language = normalizeLanguageKey(body?.language);
+      const parsedBody = await readJsonBodySafe<{
+        fileName?: string;
+        text?: string;
+        language?: string;
+        styleMode?: string;
+      }>(req);
+      if (!parsedBody.ok) {
+        return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+      }
+      const body = parsedBody.data;
+      fileName = String(body.fileName || "custom-chapter.md").slice(0, 120);
+      rawText = String(body.text || "").slice(0, MAX_TEXT_CHARS);
+      language = normalizeLanguageKey(body.language);
+      styleMode =
+        body.styleMode === "codemix" ? "codemix" : "pure_regional";
+    }
+
+    if (!rawText.trim() && (!fileBuffer || fileBuffer.length === 0)) {
+      return NextResponse.json(
+        { error: "Please upload a PDF, image, or text/markdown chapter." },
+        { status: 400 }
+      );
     }
 
     const visionRes = await parseDocumentWithVision({
@@ -55,27 +104,34 @@ export async function POST(req: NextRequest) {
     });
     telemetry.push(visionRes.telemetry);
 
-    const chunks = chunkMarkdownText(visionRes.result.markdown, 240);
+    const chunks = chunkMarkdownText(visionRes.result.markdown, 240).slice(0, 24);
     const title = fileName.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ");
-    const embedRes = await embedWithGemma({
-      inputs: chunks.map((c) => c.content),
-      mode: "document",
-      title,
-    });
-    telemetry.push(embedRes.telemetry);
+
+    const [embedRes, debateRes] = await Promise.all([
+      chunks.length > 0
+        ? embedWithGemma({
+            inputs: chunks.map((c) => c.content),
+            mode: "document",
+            title,
+          })
+        : Promise.resolve(null),
+      generateDebateWithSarvam105B({
+        bookTitle: title,
+        bookAuthor: "Uploaded Reader Excerpt",
+        excerptMarkdown: visionRes.result.markdown,
+        language,
+        styleMode,
+        fastMode: true,
+      }),
+    ]);
+
+    if (embedRes) telemetry.push(embedRes.telemetry);
+    telemetry.push(debateRes.telemetry, ...debateRes.result.purityTelemetry);
 
     const embeddedChunks = chunks.map((c, idx) => ({
       ...c,
-      embedding: embedRes.result.embeddings[idx],
+      embedding: embedRes?.result.embeddings[idx],
     }));
-
-    const debateRes = await generateDebateWithSarvam105B({
-      bookTitle: title,
-      bookAuthor: "Uploaded Reader Excerpt",
-      excerptMarkdown: visionRes.result.markdown,
-      language,
-    });
-    telemetry.push(debateRes.telemetry);
 
     const customPreset: BookPreset = {
       id: `custom-${Date.now()}`,
@@ -103,6 +159,7 @@ export async function POST(req: NextRequest) {
       script: {
         bookId: customPreset.id,
         language,
+        styleMode,
         turns: debateRes.result.turns,
         keyterms: debateRes.result.keyterms,
         summary: debateRes.result.summary,

@@ -1,1 +1,1 @@
-export { POST } from "../embeddings/route";
+export { maxDuration, POST } from "../embeddings/route";

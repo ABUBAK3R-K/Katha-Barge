@@ -1,15 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { embedWithGemma } from "@/lib/sarvam";
+import { readJsonBodySafe } from "@/lib/security";
 
-/**
- * Day 3 Route: Token Factory Text Embeddings (`embeddinggemma-2` via `/v2/embeddings`)
- */
+export const maxDuration = 30;
+
 export async function POST(req: NextRequest) {
+  const rl = checkRateLimit(req, "embeddings", 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
+      { status: 429 }
+    );
+  }
+
   try {
-    const body = await req.json();
-    const inputs = Array.isArray(body?.inputs)
-      ? body.inputs.map((x: unknown) => String(x))
+    const parsedBody = await readJsonBodySafe<{ inputs?: unknown }>(req);
+    if (!parsedBody.ok) {
+      return NextResponse.json({ error: parsedBody.error }, { status: 400 });
+    }
+
+    const inputs = Array.isArray(parsedBody.data.inputs)
+      ? parsedBody.data.inputs
+          .map((x: unknown) => String(x).slice(0, 2000))
+          .filter(Boolean)
+          .slice(0, 24)
       : [];
+
+    if (inputs.length === 0) {
+      return NextResponse.json(
+        { error: "Provide at least 1 input string (max 24)." },
+        { status: 400 }
+      );
+    }
 
     const { result, telemetry } = await embedWithGemma({ inputs });
     return NextResponse.json({

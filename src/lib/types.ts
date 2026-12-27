@@ -29,6 +29,15 @@ export type SarvamApiType =
 
 export type HostId = "host_a" | "host_b";
 
+export type LanguageStyleMode = "pure_regional" | "codemix";
+
+export interface PurityReport {
+  rawLatinRatio: number;
+  finalLatinRatio: number;
+  purified: boolean;
+  styleMode: LanguageStyleMode;
+}
+
 export interface DebateTurn {
   id: string;
   speaker: HostId;
@@ -38,14 +47,21 @@ export interface DebateTurn {
   keytermHit?: string;
   citationRef?: string;
   durationHintSec?: number;
+  purityReport?: PurityReport;
 }
 
 export interface DebateScript {
   bookId: string;
   language: SupportedLanguageKey;
+  styleMode?: LanguageStyleMode;
   turns: DebateTurn[];
   keyterms: string[];
   summary: string;
+  puritySummary?: {
+    avgRawLatinRatio: number;
+    avgFinalLatinRatio: number;
+    turnsPurified: number;
+  };
   generatedBy: "cache" | "sarvam-105b" | "mayura:v1" | "fallback";
 }
 

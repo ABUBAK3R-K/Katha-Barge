@@ -1,38 +1,57 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPresetById } from "@/data/presets";
 import { normalizeLanguageKey } from "@/lib/languages";
+import { checkRateLimit } from "@/lib/rateLimit";
 import { transcribeWithSaaras } from "@/lib/sarvam";
+import { parseKeytermsSafe } from "@/lib/security";
+
+export const maxDuration = 30;
+const MAX_AUDIO_BYTES = 3_500_000;
 
 /**
  * Day 2 Route: Barge-In Speech-to-Text (`saaras:v4`)
  * Uses `mode: "codemix"`, up to 50 chapter `keyterms`, and `od-IN` for Odia REST STT.
  */
 export async function POST(req: NextRequest) {
+  const rl = checkRateLimit(req, "barge-in-stt", 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
+      { status: 429 }
+    );
+  }
+
   try {
-    const form = await req.formData();
+    let form: FormData;
+    try {
+      form = await req.formData();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid multipart form data." },
+        { status: 400 }
+      );
+    }
+
     const audioFile = form.get("audio") as File | null;
     const bookId = String(form.get("bookId") || "");
     const language = normalizeLanguageKey(String(form.get("language") || "hi"));
 
-    let keyterms: string[] = [];
-    try {
-      const raw = form.get("keyterms");
-      if (typeof raw === "string" && raw.trim()) {
-        keyterms = JSON.parse(raw);
-      }
-    } catch {
-      keyterms = [];
-    }
-
+    let keyterms = parseKeytermsSafe(form.get("keyterms"));
     if (keyterms.length === 0 && bookId) {
       const preset = getPresetById(bookId);
-      if (preset) keyterms = preset.keyterms;
+      if (preset) keyterms = preset.keyterms.slice(0, 50);
     }
 
     if (!audioFile || audioFile.size === 0) {
       return NextResponse.json(
         { error: "Audio file is required under form field 'audio'." },
         { status: 400 }
+      );
+    }
+    if (audioFile.size > MAX_AUDIO_BYTES) {
+      return NextResponse.json(
+        { error: "Audio file exceeds 3.5 MB limit." },
+        { status: 413 }
       );
     }
 
