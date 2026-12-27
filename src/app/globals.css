@@ -1,14 +1,15 @@
 @import "tailwindcss";
 
 :root {
-  --paper: #faf8f5;
-  --paper-warm: #f3efe7;
-  --ink: #141413;
-  --ink-muted: #625f58;
-  --border-hairline: #e4ddd0;
-  --saffron: #e85d04;
-  --emerald: #10b981;
-  --amber: #d97706;
+  --bg-khadi: #fbf6ee;
+  --bg-sandstone: #f3e9d8;
+  --ink-indigo: #16213e;
+  --ink-charcoal: #2b2623;
+  --accent-sindoor: #c84b31;
+  --accent-marigold: #d98a1f;
+  --accent-peacock: #1b6b63;
+  --accent-brass: #b8860b;
+  --border-heritage: #e5d8c5;
 }
 
 * {
@@ -17,10 +18,21 @@
 
 html,
 body {
-  background-color: var(--paper);
-  color: var(--ink);
-  font-family: var(--font-sans), "Noto Sans", system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-khadi);
+  color: var(--ink-charcoal);
+  font-family:
+    var(--font-sans),
+    var(--font-noto-devanagari),
+    var(--font-noto-kannada),
+    var(--font-noto-tamil),
+    var(--font-noto-bengali),
+    var(--font-noto-telugu),
+    "Noto Sans",
+    system-ui,
+    -apple-system,
+    sans-serif;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 .font-editorial {
@@ -29,6 +41,39 @@ body {
 
 .font-mono-telemetry {
   font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Tactile handmade Khadi paper grain */
+.bg-khadi-grain {
+  background-color: var(--bg-khadi);
+  background-image: radial-gradient(
+      rgba(184, 134, 11, 0.045) 0.75px,
+      transparent 0.75px
+    ),
+    radial-gradient(rgba(22, 33, 62, 0.03) 0.75px, transparent 0.75px);
+  background-size: 26px 26px;
+  background-position: 0 0, 13px 13px;
+}
+
+/* Subtle Rajasthani Jali geometric lattice watermark */
+.bg-jali-lattice {
+  background-image: url("data:image/svg+xml,%3Csvg width='64' height='64' viewBox='0 0 64 64' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23D98A1F' stroke-opacity='0.14' stroke-width='1'%3E%3Cpath d='M32 4L60 32L32 60L4 32Z'/%3E%3Ccircle cx='32' cy='32' r='10'/%3E%3Cpath d='M32 14L50 32L32 50L14 32Z'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 64px 64px;
+}
+
+@keyframes modalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-pop {
+  animation: modalPop 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes wavePulse {
@@ -48,10 +93,10 @@ body {
 
 @keyframes prismFlash {
   0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+    box-shadow: 0 0 0 0 rgba(27, 107, 99, 0.5);
   }
   100% {
-    box-shadow: 0 0 0 12px rgba(16, 185, 129, 0);
+    box-shadow: 0 0 0 12px rgba(27, 107, 99, 0);
   }
 }
 
@@ -59,7 +104,17 @@ body {
   animation: prismFlash 0.9s ease-out;
 }
 
-/* Custom sleek editorial scrollbars */
+@media (prefers-reduced-motion: reduce) {
+  .animate-modal-pop,
+  .animate-wave-bar,
+  .animate-prism-flash,
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
+  }
+}
+
+/* Warm sandstone & brass scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -68,9 +123,9 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d8d0c1;
+  background: #d9c9b2;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #b9ae9a;
+  background: #b8860b;
 }

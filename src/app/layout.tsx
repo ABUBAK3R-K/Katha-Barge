@@ -1,9 +1,19 @@
 import type { Metadata } from "next";
-import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import {
+  Cormorant_Garamond,
+  JetBrains_Mono,
+  Noto_Sans_Bengali,
+  Noto_Sans_Devanagari,
+  Noto_Sans_Kannada,
+  Noto_Sans_Tamil,
+  Noto_Sans_Telugu,
+  Plus_Jakarta_Sans,
+} from "next/font/google";
 import "./globals.css";
 
-const fraunces = Fraunces({
+const cormorant = Cormorant_Garamond({
   subsets: ["latin"],
+  weight: ["500", "600", "700"],
   variable: "--font-serif",
   display: "swap",
 });
@@ -20,10 +30,40 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+const notoDevanagari = Noto_Sans_Devanagari({
+  subsets: ["devanagari"],
+  variable: "--font-noto-devanagari",
+  display: "swap",
+});
+
+const notoKannada = Noto_Sans_Kannada({
+  subsets: ["kannada"],
+  variable: "--font-noto-kannada",
+  display: "swap",
+});
+
+const notoTamil = Noto_Sans_Tamil({
+  subsets: ["tamil"],
+  variable: "--font-noto-tamil",
+  display: "swap",
+});
+
+const notoBengali = Noto_Sans_Bengali({
+  subsets: ["bengali"],
+  variable: "--font-noto-bengali",
+  display: "swap",
+});
+
+const notoTelugu = Noto_Sans_Telugu({
+  subsets: ["telugu"],
+  variable: "--font-noto-telugu",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Katha-Barge — Interruptible Multilingual Book Debate Studio",
+  title: "Katha-Barge — India's Living Voice Library & Book Debate Studio",
   description:
-    "Turn any book chapter or scanned page into a live 2-host debate across 10 Indian languages with 44 ms Sarvam Prism comprehension scoring.",
+    "Transform any book, folk tale, research paper, or scanned page into an interruptible 2-host audio debate across 10 Indian languages with 90%+ pure native speech.",
 };
 
 export default function RootLayout({
@@ -34,9 +74,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${fraunces.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
+      className={`${cormorant.variable} ${plusJakarta.variable} ${jetbrainsMono.variable} ${notoDevanagari.variable} ${notoKannada.variable} ${notoTamil.variable} ${notoBengali.variable} ${notoTelugu.variable}`}
     >
-      <body className="min-h-screen bg-[#FAF8F5] text-[#141413] antialiased selection:bg-[#E85D04]/20 selection:text-[#141413]">
+      <body className="min-h-screen bg-[#FBF6EE] text-[#2B2623] antialiased selection:bg-[#D98A1F]/25 selection:text-[#16213E]">
         {children}
       </body>
     </html>
