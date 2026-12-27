@@ -16,19 +16,19 @@ const DIRECTIVE_LABELS: Record<
 > = {
   correct_misconception: {
     title: "Host B Interrupting · Citing Book",
-    tone: "bg-amber-500/15 text-amber-800 border-amber-400/50",
+    tone: "bg-[#D98A1F]/15 text-[#9E471B] border-[#D98A1F]/50",
   },
   concede_and_escalate: {
     title: "Host B Conceding · Escalating Edge Case",
-    tone: "bg-emerald-500/15 text-emerald-800 border-emerald-400/50",
+    tone: "bg-[#1B6B63]/15 text-[#1B6B63] border-[#1B6B63]/40",
   },
   unlock_boss_fight: {
     title: "Mastery Verified · Boss Fight Ready",
-    tone: "bg-emerald-600 text-white border-emerald-600",
+    tone: "bg-[#1B6B63] text-[#FBF6EE] border-[#1B6B63]",
   },
   probe_deeper: {
     title: "Host A Probing Beyond Recall",
-    tone: "bg-[#F3EFE7] text-[#141413] border-[#D8D0C1]",
+    tone: "bg-[#F3E9D8] text-[#16213E] border-[#E5D8C5]",
   },
 };
 
@@ -46,21 +46,21 @@ export function PrismRetentionHUD({
       key: "surface_recall",
       label: "Surface Recall",
       value: scores.surface_recall,
-      barClass: "bg-[#625F58]",
+      barClass: "bg-[#62564B]",
       hint: "Fact repetition",
     },
     {
       key: "deep_synthesis",
       label: "Deep Synthesis",
       value: scores.deep_synthesis,
-      barClass: synthesisHigh ? "bg-[#10B981]" : "bg-[#E85D04]",
+      barClass: synthesisHigh ? "bg-[#1B6B63]" : "bg-[#C84B31]",
       hint: "Mechanisms & trade-offs",
     },
     {
       key: "core_misconception",
       label: "Core Misconception",
       value: scores.core_misconception,
-      barClass: misconceptionAlert ? "bg-amber-500 animate-pulse" : "bg-amber-400/80",
+      barClass: misconceptionAlert ? "bg-[#D98A1F] animate-pulse" : "bg-[#D98A1F]/80",
       hint: misconceptionAlert ? "Alert > 65%!" : "Contradiction radar",
     },
     {
@@ -68,7 +68,7 @@ export function PrismRetentionHUD({
       label: "Boss Fight Ready",
       value: scores.ready_for_boss_fight,
       barClass:
-        scores.ready_for_boss_fight >= 0.75 ? "bg-[#10B981]" : "bg-[#141413]",
+        scores.ready_for_boss_fight >= 0.75 ? "bg-[#1B6B63]" : "bg-[#16213E]",
       hint: "Unlocks at 75%",
     },
   ];
@@ -76,26 +76,26 @@ export function PrismRetentionHUD({
   return (
     <section
       key={flashKey}
-      className={`rounded-2xl border bg-white/90 p-4 shadow-[0_1px_2px_rgba(20,20,19,0.04)] transition-all ${
+      className={`rounded-2xl border bg-[#FFFDF9]/95 p-4 shadow-[0_1px_2px_rgba(22,33,62,0.04)] transition-all ${
         flashKey > 0 ? "animate-prism-flash" : ""
       } ${
         misconceptionAlert
-          ? "border-amber-400 bg-amber-50/35"
-          : "border-[#E4DDD0]"
+          ? "border-[#D98A1F] bg-[#FDF6E9]"
+          : "border-[#E5D8C5]"
       }`}
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#141413]">
-            <Activity className="h-3.5 w-3.5 text-[#10B981]" />
+          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#16213E]">
+            <Activity className="h-3.5 w-3.5 text-[#1B6B63]" />
             Prism Retention HUD
           </span>
-          <p className="text-[10px] text-[#625F58]">
+          <p className="text-[10px] text-[#62564B]">
             sarvam-prism · /v2/systemone
           </p>
         </div>
 
-        <span className="font-mono-telemetry inline-flex items-center gap-1 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#047857]">
+        <span className="font-mono-telemetry inline-flex items-center gap-1 rounded-full border border-[#1B6B63]/30 bg-[#1B6B63]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#1B6B63]">
           <Zap className="h-3 w-3" />
           {latencyMs !== null ? `${latencyMs} ms` : "~44 ms"}
         </span>
@@ -107,20 +107,20 @@ export function PrismRetentionHUD({
           return (
             <div key={metric.key}>
               <div className="mb-1 flex items-center justify-between text-xs">
-                <span className="font-medium text-[#141413]">
+                <span className="font-medium text-[#16213E]">
                   {metric.label}
                 </span>
-                <span className="font-mono-telemetry font-semibold text-[#141413]">
+                <span className="font-mono-telemetry font-semibold text-[#16213E]">
                   {pct}%
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-[#EFEAE0]">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[#EFE5D5]">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${metric.barClass}`}
                   style={{ width: `${Math.max(3, pct)}%` }}
                 />
               </div>
-              <p className="mt-0.5 text-[10px] text-[#625F58]">{metric.hint}</p>
+              <p className="mt-0.5 text-[10px] text-[#62564B]">{metric.hint}</p>
             </div>
           );
         })}

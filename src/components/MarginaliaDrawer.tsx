@@ -2,6 +2,7 @@
 
 import { Download, Loader2, Mic, MicOff, NotebookPen, Plus } from "lucide-react";
 import { useRef, useState } from "react";
+import { pickSupportedRecorderMimeType } from "@/lib/audioCapture";
 import type { MarginaliaNote } from "@/lib/types";
 
 interface MarginaliaDrawerProps {
@@ -32,9 +33,12 @@ export function MarginaliaDrawer({
     const cleaned = draft.trim();
     if (!cleaned || isSaving) return;
     setIsSaving(true);
+    setMicError(null);
     try {
-      setDraft("");
       await onAddNote(cleaned);
+      setDraft("");
+    } catch {
+      setMicError("Could not save note — please try again.");
     } finally {
       setIsSaving(false);
     }
@@ -61,7 +65,10 @@ export function MarginaliaDrawer({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      const preferredMime = pickSupportedRecorderMimeType();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
       chunksRef.current = [];
 
       recorder.ondataavailable = (ev) => {
@@ -71,13 +78,15 @@ export function MarginaliaDrawer({
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         setIsRecording(false);
-        const blob = new Blob(chunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
-        });
+        const rawMime = recorder.mimeType || preferredMime || "audio/webm";
+        const baseMime = rawMime.split(";")[0].trim() || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: baseMime });
         if (blob.size > 0) {
           setIsSaving(true);
           try {
             await onAddVoiceNote(blob);
+          } catch {
+            setMicError("Voice note could not be processed — please try again.");
           } finally {
             setIsSaving(false);
           }
@@ -85,7 +94,7 @@ export function MarginaliaDrawer({
       };
 
       recorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       setIsRecording(true);
     } catch {
       setIsRecording(false);
@@ -109,18 +118,18 @@ export function MarginaliaDrawer({
     a.href = url;
     a.download = `${bookTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-marginalia.md`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
-    <section className="flex flex-1 flex-col rounded-2xl border border-[#E4DDD0] bg-white/90 p-4 shadow-[0_1px_2px_rgba(20,20,19,0.04)]">
+    <section className="flex flex-1 flex-col rounded-2xl border border-[#E5D8C5] bg-[#FFFDF9]/95 p-4 shadow-[0_1px_2px_rgba(22,33,62,0.04)]">
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div>
-          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#141413]">
-            <NotebookPen className="h-3.5 w-3.5 text-[#E85D04]" />
+          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#16213E]">
+            <NotebookPen className="h-3.5 w-3.5 text-[#C84B31]" />
             Voice Marginalia
           </span>
-          <p className="font-mono-telemetry text-[10px] text-[#625F58]">
+          <p className="font-mono-telemetry text-[10px] text-[#62564B]">
             dictate-v1-2026-11-05
           </p>
         </div>
@@ -130,7 +139,7 @@ export function MarginaliaDrawer({
             type="button"
             onClick={handleExportMarkdown}
             title="Export study notes as Markdown"
-            className="flex items-center gap-1 rounded-full border border-[#E4DDD0] bg-[#FAF8F5] px-2.5 py-1 text-[10px] font-semibold text-[#141413] hover:border-[#141413]"
+            className="flex items-center gap-1 rounded-full border border-[#E5D8C5] bg-[#FBF6EE] px-2.5 py-1 text-[10px] font-semibold text-[#16213E] hover:border-[#D98A1F]"
           >
             <Download className="h-3 w-3" />
             .MD
@@ -148,7 +157,7 @@ export function MarginaliaDrawer({
           className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition ${
             isRecording
               ? "bg-red-600 text-white animate-pulse"
-              : "border border-[#E4DDD0] bg-[#FAF8F5] text-[#E85D04] hover:border-[#E85D04]"
+              : "border border-[#E5D8C5] bg-[#FBF6EE] text-[#C84B31] hover:border-[#C84B31]"
           }`}
         >
           {isRecording ? (
@@ -164,13 +173,13 @@ export function MarginaliaDrawer({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Pin thought or tap mic…"
-          className="min-w-0 flex-1 rounded-xl border border-[#E4DDD0] bg-[#FAF8F5] px-2.5 py-1.5 text-xs text-[#141413] placeholder:text-[#8A857C] focus:border-[#E85D04] focus:bg-white focus:outline-none"
+          className="min-w-0 flex-1 rounded-xl border border-[#E5D8C5] bg-[#FBF6EE] px-2.5 py-1.5 text-xs text-[#2B2623] placeholder:text-[#8A7D6D] focus-visible:border-[#D98A1F] focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-[#D98A1F]/30 focus-visible:outline-none"
         />
         <button
           type="submit"
           disabled={!draft.trim() || isSaving}
           aria-label="Add marginalia note"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#141413] text-[#FAF8F5] transition hover:bg-[#E85D04] disabled:opacity-45"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#16213E] text-[#FBF6EE] transition hover:bg-[#C84B31] disabled:opacity-45"
         >
           {isSaving ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -181,29 +190,29 @@ export function MarginaliaDrawer({
       </form>
 
       {micError && (
-        <p className="mb-2 text-[10px] font-medium text-amber-700">{micError}</p>
+        <p className="mb-2 text-[10px] font-medium text-[#9E471B]">{micError}</p>
       )}
 
       <div className="flex-1 space-y-2 overflow-y-auto pr-1">
         {notes.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[#E4DDD0] bg-[#FAF8F5]/70 p-3 text-center text-[11px] text-[#625F58]">
+          <p className="rounded-xl border border-dashed border-[#E5D8C5] bg-[#FBF6EE]/70 p-3 text-center text-[11px] text-[#62564B]">
             No marginalia yet. Tap the mic or press{" "}
-            <kbd className="font-mono-telemetry rounded border px-1">M</kbd> to
+            <kbd className="font-mono-telemetry rounded border border-[#E5D8C5] px-1">N</kbd> to
             pin a cleaned takeaway.
           </p>
         ) : (
           notes.map((note) => (
             <div
               key={note.id}
-              className="rounded-xl border border-[#E4DDD0] bg-[#FAF8F5]/80 p-2.5 text-xs"
+              className="rounded-xl border border-[#E5D8C5] bg-[#FBF6EE]/80 p-2.5 text-xs"
             >
-              <div className="mb-1 flex items-center justify-between text-[10px] text-[#625F58]">
-                <span className="font-mono-telemetry font-semibold text-[#E85D04]">
+              <div className="mb-1 flex items-center justify-between text-[10px] text-[#62564B]">
+                <span className="font-mono-telemetry font-semibold text-[#C84B31]">
                   Turn {(note.turnIndex ?? 0) + 1} · {note.language.toUpperCase()}
                 </span>
                 <span>{note.source}</span>
               </div>
-              <p className="leading-relaxed text-[#141413]">{note.text}</p>
+              <p className="leading-relaxed text-[#2B2623]">{note.text}</p>
             </div>
           ))
         )}

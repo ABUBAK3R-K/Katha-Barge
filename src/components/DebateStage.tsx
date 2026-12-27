@@ -1,28 +1,51 @@
 "use client";
 
-import { BookMarked, Play, Radio, Sparkles, Volume2 } from "lucide-react";
-import { useState } from "react";
+import {
+  BookMarked,
+  Download,
+  FileAudio,
+  FileText,
+  FileUp,
+  Loader2,
+  Play,
+  Radio,
+  Sparkles,
+  Volume2,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { getLanguageConfig } from "@/lib/languages";
 import type {
   BargeInResponse,
   DebateTurn,
+  LanguageStyleMode,
   SupportedLanguageKey,
 } from "@/lib/types";
+import type { BookAccessType, BookChapter } from "@/types/book";
 
 interface DebateStageProps {
   bookTitle: string;
   bookSubtitle: string;
+  accessType?: BookAccessType;
+  chapters?: BookChapter[];
+  activeChapterIndex?: number;
   language: SupportedLanguageKey;
+  styleMode: LanguageStyleMode;
   turns: DebateTurn[];
   keyterms: string[];
   activeTurnIndex: number;
   isPlaying: boolean;
   isInterrupting: boolean;
   isSwitchingLang: boolean;
+  isDownloadingAudio?: boolean;
+  downloadProgress?: { current: number; total: number } | null;
   liveHeardTranscript: string | null;
   lastBargeIn: BargeInResponse | null;
   onSelectTurn: (index: number) => void;
+  onSelectChapter?: (index: number) => void;
   onResumeDebate: () => void;
+  onRequestUpload?: () => void;
+  onDownloadAudio?: () => void;
+  onDownloadTranscript?: () => void;
 }
 
 function WaveformBars({ active, accent }: { active: boolean; accent: string }) {
@@ -48,21 +71,64 @@ function WaveformBars({ active, accent }: { active: boolean; accent: string }) {
 export function DebateStage({
   bookTitle,
   bookSubtitle,
+  accessType = "full_text",
+  chapters = [],
+  activeChapterIndex = 0,
   language,
+  styleMode,
   turns,
   keyterms,
   activeTurnIndex,
   isPlaying,
   isInterrupting,
   isSwitchingLang,
+  isDownloadingAudio = false,
+  downloadProgress = null,
   liveHeardTranscript,
   lastBargeIn,
   onSelectTurn,
+  onSelectChapter,
   onResumeDebate,
+  onRequestUpload,
+  onDownloadAudio,
+  onDownloadTranscript,
 }: DebateStageProps) {
   const [showAllKeyterms, setShowAllKeyterms] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const downloadMenuRef = useRef<HTMLDivElement | null>(null);
+  const activeTurnRef = useRef<HTMLButtonElement | null>(null);
   const langConfig = getLanguageConfig(language);
   const visibleKeyterms = showAllKeyterms ? keyterms : keyterms.slice(0, 12);
+
+  useEffect(() => {
+    if (!downloadMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        downloadMenuRef.current &&
+        !downloadMenuRef.current.contains(e.target as Node)
+      ) {
+        setDownloadMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handleOutside);
+    return () => window.removeEventListener("mousedown", handleOutside);
+  }, [downloadMenuOpen]);
+
+  useEffect(() => {
+    activeTurnRef.current?.scrollIntoView({
+      block: "nearest",
+      behavior: "smooth",
+    });
+  }, [activeTurnIndex]);
+
+  const avgNativePct = (() => {
+    const reports = turns.map((t) => t.purityReport).filter(Boolean);
+    if (reports.length === 0) return null;
+    const avgLatin =
+      reports.reduce((acc, r) => acc + (r?.finalLatinRatio ?? 0), 0) /
+      reports.length;
+    return Math.round((1 - avgLatin) * 100);
+  })();
   const currentTurn = turns[activeTurnIndex];
   const activeSpeaker = isInterrupting
     ? null
@@ -80,24 +146,137 @@ export function DebateStage({
   return (
     <div className="flex flex-col gap-3.5">
       {/* Studio Header + Dual Host Cards */}
-      <div className="rounded-2xl border border-[#E4DDD0] bg-white/90 p-4 shadow-[0_1px_2px_rgba(20,20,19,0.04)]">
+      <div className="rounded-2xl border border-[#E5D8C5] bg-[#FFFDF9]/95 p-4 shadow-[0_1px_2px_rgba(22,33,62,0.04)]">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#E85D04]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#E85D04]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#C84B31]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#C84B31]">
                 <Radio className="h-3 w-3" />
-                {langConfig.codeMixLabel} · {langConfig.restCode}
+                {styleMode === "pure_regional" && language !== "en"
+                  ? `${langConfig.pureLabel} · ${langConfig.restCode}`
+                  : `${langConfig.codeMixLabel} · ${langConfig.restCode}`}
+              </span>
+              {avgNativePct !== null && language !== "en" && styleMode === "pure_regional" && (
+                <span className="font-mono-telemetry rounded-full border border-[#1B6B63]/35 bg-[#1B6B63]/10 px-2 py-0.5 text-[10px] font-semibold text-[#1B6B63]">
+                  {avgNativePct}% Native Script
+                </span>
+              )}
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                  accessType === "full_text"
+                    ? "border-[#1B6B63]/35 bg-[#1B6B63]/10 text-[#1B6B63]"
+                    : accessType === "open_pdf"
+                      ? "border-[#16213E]/30 bg-[#16213E]/10 text-[#16213E]"
+                      : "border-[#D98A1F]/40 bg-[#D98A1F]/15 text-[#9E471B]"
+                }`}
+              >
+                {accessType === "full_text"
+                  ? "Full Text Grounded"
+                  : accessType === "open_pdf"
+                    ? "Open PDF / Paper"
+                    : "Book Club Discussion"}
               </span>
               {isInterrupting && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white animate-pulse">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#C84B31] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white animate-pulse">
                   ON AIR — INTERRUPTING
                 </span>
               )}
             </div>
-            <h2 className="font-editorial mt-1.5 text-xl font-bold tracking-tight text-[#141413]">
+            <h2 className="font-editorial mt-1.5 text-xl font-bold tracking-tight text-[#16213E]">
               {bookTitle}
             </h2>
-            <p className="text-xs text-[#625F58]">{bookSubtitle}</p>
+            <p className="text-xs text-[#62564B]">{bookSubtitle}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {chapters.length > 1 && onSelectChapter && (
+              <select
+                value={activeChapterIndex}
+                onChange={(e) => onSelectChapter(Number(e.target.value))}
+                aria-label="Select book chapter"
+                className="rounded-xl border border-[#E5D8C5] bg-[#FBF6EE] px-2.5 py-1.5 text-xs font-medium text-[#16213E] focus:border-[#D98A1F] focus:outline-none"
+              >
+                {chapters.map((ch, idx) => (
+                  <option key={ch.id} value={idx}>
+                    {ch.title}
+                  </option>
+                ))}
+              </select>
+            )}
+            {accessType === "discussion_mode" && onRequestUpload && (
+              <button
+                type="button"
+                onClick={onRequestUpload}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#C84B31]/40 bg-[#FBF6EE] px-2.5 py-1.5 text-[11px] font-semibold text-[#C84B31] transition hover:bg-[#C84B31] hover:text-white"
+              >
+                <FileUp className="h-3 w-3" />
+                Upload PDF for Citations
+              </button>
+            )}
+            {(onDownloadAudio || onDownloadTranscript) && (
+              <div className="relative" ref={downloadMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setDownloadMenuOpen((o) => !o)}
+                  disabled={isDownloadingAudio}
+                  title="Download full debate audio (.wav) or transcript (.md)"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5D8C5] bg-[#FBF6EE] px-2.5 py-1.5 text-[11px] font-semibold text-[#16213E] transition hover:border-[#D98A1F] hover:bg-[#F3E9D8] disabled:opacity-65"
+                >
+                  {isDownloadingAudio ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin text-[#C84B31]" />
+                      <span className="font-mono-telemetry">
+                        {downloadProgress
+                          ? `${downloadProgress.current}/${downloadProgress.total}`
+                          : "Preparing…"}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="h-3 w-3 text-[#C84B31]" />
+                      <span>Download</span>
+                    </>
+                  )}
+                </button>
+
+                {downloadMenuOpen && (
+                  <div
+                    className="absolute right-0 top-9 z-30 w-48 rounded-xl border border-[#D98A1F]/40 bg-[#FFFDF9] p-1.5 shadow-xl"
+                    role="menu"
+                    aria-label="Download debate menu"
+                  >
+                    {onDownloadAudio && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setDownloadMenuOpen(false);
+                          onDownloadAudio();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-[#16213E] hover:bg-[#F3E9D8]"
+                      >
+                        <FileAudio className="h-3.5 w-3.5 text-[#C84B31]" />
+                        <span>Full Audio (.wav)</span>
+                      </button>
+                    )}
+                    {onDownloadTranscript && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setDownloadMenuOpen(false);
+                          onDownloadTranscript();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-[#16213E] hover:bg-[#F3E9D8]"
+                      >
+                        <FileText className="h-3.5 w-3.5 text-[#1B6B63]" />
+                        <span>Transcript (.md)</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -107,86 +286,86 @@ export function DebateStage({
           <div
             className={`flex items-center justify-between rounded-xl border p-3 transition-all ${
               hostAActive
-                ? "border-[#E85D04] bg-[#FFF8F3] shadow-sm"
-                : "border-[#E4DDD0] bg-[#FAF8F5]/75"
+                ? "border-[#C84B31] bg-[#FDF2EC] shadow-sm"
+                : "border-[#E5D8C5] bg-[#FBF6EE]/75"
             }`}
           >
             <div className="flex items-center gap-2.5">
               <div
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                   hostAActive
-                    ? "bg-[#E85D04] text-white"
-                    : "bg-[#141413] text-[#FAF8F5]"
+                    ? "bg-[#C84B31] text-white"
+                    : "bg-[#16213E] text-[#FBF6EE]"
                 }`}
               >
                 {langConfig.hosts.host_a.name.slice(0, 2).toUpperCase()}
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-semibold text-[#141413]">
+                  <span className="text-sm font-semibold text-[#16213E]">
                     {langConfig.hosts.host_a.name}
                   </span>
-                  <span className="rounded bg-[#E85D04]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#E85D04]">
+                  <span className="rounded bg-[#C84B31]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#C84B31]">
                     Advocate
                   </span>
                 </div>
-                <p className="font-mono-telemetry text-[10px] text-[#625F58]">
+                <p className="font-mono-telemetry text-[10px] text-[#62564B]">
                   {langConfig.hosts.host_a.speakerId}
                 </p>
               </div>
             </div>
-            <WaveformBars active={hostAActive} accent="bg-[#E85D04]" />
+            <WaveformBars active={hostAActive} accent="bg-[#C84B31]" />
           </div>
 
           {/* Host B */}
           <div
             className={`flex items-center justify-between rounded-xl border p-3 transition-all ${
               hostBActive
-                ? "border-[#141413] bg-[#F3EFE7] shadow-sm"
-                : "border-[#E4DDD0] bg-[#FAF8F5]/75"
+                ? "border-[#16213E] bg-[#F3E9D8] shadow-sm"
+                : "border-[#E5D8C5] bg-[#FBF6EE]/75"
             }`}
           >
             <div className="flex items-center gap-2.5">
               <div
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                   hostBActive
-                    ? "bg-[#141413] text-white"
-                    : "bg-[#625F58] text-[#FAF8F5]"
+                    ? "bg-[#16213E] text-[#FBF6EE]"
+                    : "bg-[#62564B] text-[#FBF6EE]"
                 }`}
               >
                 {langConfig.hosts.host_b.name.slice(0, 2).toUpperCase()}
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-semibold text-[#141413]">
+                  <span className="text-sm font-semibold text-[#16213E]">
                     {langConfig.hosts.host_b.name}
                   </span>
-                  <span className="rounded bg-[#141413]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#141413]">
+                  <span className="rounded bg-[#16213E]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#16213E]">
                     Devil&apos;s Advocate
                   </span>
                 </div>
-                <p className="font-mono-telemetry text-[10px] text-[#625F58]">
+                <p className="font-mono-telemetry text-[10px] text-[#62564B]">
                   {langConfig.hosts.host_b.speakerId}
                 </p>
               </div>
             </div>
-            <WaveformBars active={hostBActive} accent="bg-[#141413]" />
+            <WaveformBars active={hostBActive} accent="bg-[#16213E]" />
           </div>
         </div>
       </div>
 
       {/* Live Saaras V4 STT Preview (shown immediately after transcription) */}
       {liveHeardTranscript && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E85D04]/40 bg-[#FFF8F3] px-3.5 py-2 text-xs">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C84B31]/40 bg-[#FDF2EC] px-3.5 py-2 text-xs">
           <div className="min-w-0">
-            <span className="font-mono-telemetry mr-2 text-[10px] font-bold uppercase tracking-wider text-[#E85D04]">
+            <span className="font-mono-telemetry mr-2 text-[10px] font-bold uppercase tracking-wider text-[#C84B31]">
               Saaras V4 Heard:
             </span>
-            <span className="italic text-[#141413]">
+            <span className="italic text-[#2B2623]">
               &ldquo;{liveHeardTranscript}&rdquo;
             </span>
           </div>
-          <span className="font-mono-telemetry shrink-0 text-[10px] text-[#625F58]">
+          <span className="font-mono-telemetry shrink-0 text-[10px] text-[#62564B]">
             Prism + 105B running…
           </span>
         </div>
@@ -194,14 +373,14 @@ export function DebateStage({
 
       {/* Live Host Barge-In Comeback + Grounded Citation Card */}
       {lastBargeIn && (
-        <div className="rounded-2xl border border-[#10B981]/45 bg-[#ECFDF5]/65 p-3.5 shadow-sm">
+        <div className="rounded-2xl border border-[#1B6B63]/40 bg-[#1B6B63]/8 p-3.5 shadow-sm">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-bold text-[#047857]">
+            <span className="flex items-center gap-1.5 text-xs font-bold text-[#1B6B63]">
               <Volume2 className="h-3.5 w-3.5" />
               Live Barge-In Reply · {lastBargeIn.hostSpeakerName}
             </span>
             <div className="flex items-center gap-1.5">
-              <span className="font-mono-telemetry rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#047857] border border-[#10B981]/30">
+              <span className="font-mono-telemetry rounded-full border border-[#1B6B63]/30 bg-white px-2 py-0.5 text-[10px] font-semibold text-[#1B6B63]">
                 Prism: {lastBargeIn.prismLatencyMs} ms ·{" "}
                 {lastBargeIn.routingDirective}
               </span>
@@ -209,7 +388,7 @@ export function DebateStage({
                 <button
                   type="button"
                   onClick={onResumeDebate}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#141413] px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:bg-[#E85D04]"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#16213E] px-2.5 py-0.5 text-[10px] font-semibold text-[#FBF6EE] transition hover:bg-[#C84B31]"
                 >
                   <Play className="h-2.5 w-2.5 fill-current" />
                   Resume Debate
@@ -218,21 +397,21 @@ export function DebateStage({
             </div>
           </div>
 
-          <p className="mb-1.5 text-xs italic text-[#625F58]">
+          <p className="mb-1.5 text-xs italic text-[#62564B]">
             You: &ldquo;{lastBargeIn.userTranscript}&rdquo;
           </p>
-          <p className="text-sm font-medium leading-relaxed text-[#141413]">
+          <p className="text-sm font-medium leading-relaxed text-[#2B2623]">
             {lastBargeIn.hostReply}
           </p>
 
           {lastBargeIn.citation && (
-            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#E4DDD0] bg-white/90 p-2.5 text-xs">
-              <BookMarked className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E85D04]" />
+            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#E5D8C5] bg-[#FFFDF9] p-2.5 text-xs">
+              <BookMarked className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C84B31]" />
               <div>
-                <span className="font-semibold text-[#141413]">
+                <span className="font-semibold text-[#16213E]">
                   Citation · {lastBargeIn.citation.section}:
                 </span>{" "}
-                <span className="text-[#625F58]">
+                <span className="text-[#62564B]">
                   {lastBargeIn.citation.quote}
                 </span>
               </div>
@@ -242,60 +421,65 @@ export function DebateStage({
       )}
 
       {/* Synchronized Live Transcript */}
-      <div className="rounded-2xl border border-[#E4DDD0] bg-white/90 p-4 shadow-[0_1px_2px_rgba(20,20,19,0.04)]">
+      <div className="rounded-2xl border border-[#E5D8C5] bg-[#FFFDF9]/95 p-4 shadow-[0_1px_2px_rgba(22,33,62,0.04)]">
         <div className="mb-2.5 flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#625F58]">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#62564B]">
             Synchronized Native-Script Transcript
           </span>
-          <span className="font-mono-telemetry text-[11px] text-[#625F58]">
+          <span className="font-mono-telemetry text-[11px] text-[#62564B]">
             {isSwitchingLang
               ? "Adapting via Mayura v1…"
               : `Turn ${Math.min(activeTurnIndex + 1, turns.length)} / ${turns.length}`}
           </span>
         </div>
 
-        <div className="max-h-[300px] space-y-2.5 overflow-y-auto pr-1">
+        <div
+          className={`max-h-[340px] space-y-2.5 overflow-y-auto pr-1 transition-opacity lg:max-h-[420px] ${
+            isSwitchingLang ? "opacity-55" : "opacity-100"
+          }`}
+        >
           {turns.map((turn, idx) => {
             const isCurrent = idx === activeTurnIndex;
             const isHostA = turn.speaker === "host_a";
             return (
               <button
                 key={turn.id}
+                ref={isCurrent ? activeTurnRef : null}
                 type="button"
                 onClick={() => onSelectTurn(idx)}
                 className={`w-full rounded-xl border p-3 text-left transition-all ${
                   isCurrent
                     ? isHostA
-                      ? "border-[#E85D04] bg-[#FFF8F3] shadow-sm"
-                      : "border-[#141413] bg-[#F3EFE7] shadow-sm"
-                    : "border-transparent bg-[#FAF8F5]/70 hover:border-[#E4DDD0] hover:bg-white"
+                      ? "border-[#C84B31] bg-[#FDF2EC] shadow-sm"
+                      : "border-[#16213E] bg-[#F3E9D8] shadow-sm"
+                    : "border-transparent bg-[#FBF6EE]/70 hover:border-[#E5D8C5] hover:bg-white"
                 }`}
               >
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span
                       className={`text-xs font-bold ${
-                        isHostA ? "text-[#E85D04]" : "text-[#141413]"
+                        isHostA ? "text-[#C84B31]" : "text-[#16213E]"
                       }`}
                     >
                       {turn.speakerName}
                     </span>
-                    <span className="text-[10px] font-medium text-[#625F58]">
+                    <span className="text-[10px] font-medium text-[#62564B]">
                       ({turn.role})
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     {turn.keytermHit && (
-                      <span className="font-mono-telemetry rounded bg-white px-1.5 py-0.5 text-[10px] text-[#625F58] border border-[#E4DDD0]">
+                      <span className="font-mono-telemetry rounded border border-[#E5D8C5] bg-white px-1.5 py-0.5 text-[10px] text-[#62564B]">
                         #{turn.keytermHit}
                       </span>
                     )}
                     {isCurrent && isPlaying && (
-                      <span className="h-2 w-2 rounded-full bg-[#E85D04] animate-ping" />
+                      <span className="h-2 w-2 rounded-full bg-[#C84B31] animate-ping" />
                     )}
                   </div>
                 </div>
-                <p className="text-[14px] leading-relaxed text-[#141413]">
+                <p className="text-[14px] leading-relaxed text-[#2B2623]">
                   {turn.text}
                 </p>
               </button>
@@ -304,10 +488,10 @@ export function DebateStage({
         </div>
 
         {/* Extracted Keyterms Chip Bar (Saaras V4 Keyterm Prompting) */}
-        <div className="mt-3.5 border-t border-[#E4DDD0] pt-3">
+        <div className="mt-3.5 border-t border-[#E5D8C5] pt-3">
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#625F58]">
-              <Sparkles className="h-3 w-3 text-[#E85D04]" />
+            <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#62564B]">
+              <Sparkles className="h-3 w-3 text-[#D98A1F]" />
               Saaras V4 Keyterms Active ({keyterms.length})
             </span>
             <div className="flex items-center gap-2">
@@ -315,14 +499,14 @@ export function DebateStage({
                 <button
                   type="button"
                   onClick={() => setShowAllKeyterms((v) => !v)}
-                  className="font-mono-telemetry text-[10px] font-semibold text-[#E85D04] hover:underline"
+                  className="font-mono-telemetry text-[10px] font-semibold text-[#C84B31] hover:underline"
                 >
                   {showAllKeyterms
                     ? "Show fewer"
                     : `+${keyterms.length - 12} more`}
                 </button>
               )}
-              <span className="font-mono-telemetry text-[10px] text-[#625F58]">
+              <span className="font-mono-telemetry text-[10px] text-[#62564B]">
                 105B Extracted
               </span>
             </div>
@@ -331,7 +515,7 @@ export function DebateStage({
             {visibleKeyterms.map((term) => (
               <span
                 key={term}
-                className="font-mono-telemetry shrink-0 rounded-full border border-[#E4DDD0] bg-[#FAF8F5] px-2.5 py-0.5 text-[10px] text-[#141413]"
+                className="font-mono-telemetry shrink-0 rounded-full border border-[#E5D8C5] bg-[#FBF6EE] px-2.5 py-0.5 text-[10px] text-[#2B2623]"
               >
                 {term}
               </span>
