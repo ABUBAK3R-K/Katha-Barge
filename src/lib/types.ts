@@ -125,12 +125,14 @@ export interface BookPreset {
   chunks: BookChunk[];
   sampleBargeIns: SampleBargeIn[];
   baseScript: DebateTurn[];
+  preview?: boolean;
   cachedTranslations?: Partial<Record<SupportedLanguageKey, DebateTurn[]>>;
 }
 
 export interface MarginaliaNote {
   id: string;
   bookId: string;
+  chapterIndex: number;
   language: SupportedLanguageKey;
   text: string;
   rawTranscript?: string;
@@ -141,15 +143,18 @@ export interface MarginaliaNote {
 
 export interface BargeInResponse {
   userTranscript: string;
-  prismScores: PrismScores;
-  prismLatencyMs: number;
-  routingDirective: PrismRoutingDirective;
+  prismScores: PrismScores | null;
+  prismLatencyMs: number | null;
+  routingDirective: PrismRoutingDirective | null;
+  responseMode: "live" | "preview" | "unsupported";
   hostSpeaker: HostId;
   hostSpeakerName: string;
   hostReply: string;
   citation?: {
     section: string;
     quote: string;
+    start: number;
+    end: number;
   };
   audioBase64?: string;
   audioMimeType?: string;

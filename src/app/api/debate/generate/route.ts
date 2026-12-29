@@ -34,11 +34,11 @@ function summarizePurity(turns: DebateScript["turns"]) {
 }
 
 export async function POST(req: NextRequest) {
-  const rl = checkRateLimit(req, "debate-generate", 25, 60_000);
+  const rl = await checkRateLimit(req, "debate-generate", 25, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 

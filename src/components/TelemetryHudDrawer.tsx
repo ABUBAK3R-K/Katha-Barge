@@ -12,7 +12,7 @@ import type {
 interface TelemetryHudDrawerProps {
   open: boolean;
   onClose: () => void;
-  scores: PrismScores;
+  scores: PrismScores | null;
   latencyMs: number | null;
   directive: PrismRoutingDirective | null;
   flashKey: number;
@@ -62,7 +62,7 @@ export function TelemetryHudDrawer({
 
   return (
     <div
-      className="fixed inset-x-0 bottom-[148px] z-40 mx-auto max-w-[1440px] px-3 sm:bottom-[112px] sm:px-5 md:bottom-[82px]"
+      className="fixed inset-x-0 bottom-[196px] z-40 mx-auto max-w-[1440px] px-3 sm:bottom-[112px] sm:px-5 md:bottom-[82px]"
       role="dialog"
       aria-modal="false"
       aria-label="Sarvam Telemetry and Prism HUD Drawer"
@@ -103,7 +103,7 @@ export function TelemetryHudDrawer({
               <div className="rounded-xl border border-[#1B6B63]/30 bg-[#1B6B63]/8 px-3 py-2">
                 <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-[#1B6B63]">
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  90%+ Native Purity Guard Log ({purityEvents.length} checks)
+                  Script check log ({purityEvents.length} checks)
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {purityEvents.slice(-6).map((ev) => (

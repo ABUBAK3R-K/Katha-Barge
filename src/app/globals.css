@@ -16,23 +16,31 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  background-color: var(--bg-khadi);
+  color: var(--ink-charcoal);
+}
+
 body {
   background-color: var(--bg-khadi);
   color: var(--ink-charcoal);
   font-family:
     var(--font-sans),
-    var(--font-noto-devanagari),
-    var(--font-noto-kannada),
-    var(--font-noto-tamil),
-    var(--font-noto-bengali),
-    var(--font-noto-telugu),
+    "Noto Sans Devanagari",
+    "Noto Sans Kannada",
+    "Noto Sans Tamil",
+    "Noto Sans Bengali",
+    "Noto Sans Telugu",
+    "Noto Sans Gujarati",
+    "Noto Sans Malayalam",
+    "Noto Sans Gurmukhi",
+    "Noto Sans Oriya",
     "Noto Sans",
     system-ui,
     -apple-system,
     sans-serif;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .font-editorial {
@@ -104,10 +112,26 @@ body {
   animation: prismFlash 0.9s ease-out;
 }
 
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-modal-pop,
   .animate-wave-bar,
   .animate-prism-flash,
+  .animate-fade-up,
   .animate-pulse,
   .animate-ping {
     animation: none !important;

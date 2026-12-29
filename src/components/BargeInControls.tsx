@@ -40,7 +40,7 @@ export function BargeInControls({
             Interrupt &amp; Challenge the Hosts
           </span>
           <p className="text-[11px] text-[#62564B]">
-            Speak in any Indian language (`saaras:v4`) or type below — scored in ~44 ms by `sarvam-prism`.
+            Speak or type in a supported language. Voice and text are sent to Sarvam for live replies.
           </p>
         </div>
 
@@ -51,7 +51,7 @@ export function BargeInControls({
           className={`flex h-9 items-center gap-2 rounded-full px-4 text-xs font-bold shadow-xs transition-all ${
             isInterrupting
               ? "bg-red-600 text-white ring-4 ring-red-500/25 animate-pulse"
-              : "bg-[#C84B31] text-[#FBF6EE] hover:bg-[#b53e25]"
+              : "bg-[#A73B26] text-[#FBF6EE] hover:bg-[#b53e25]"
           } disabled:opacity-70`}
         >
           {isBargingIn ? (
@@ -78,13 +78,14 @@ export function BargeInControls({
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          aria-label="Challenge the hosts" maxLength={1000}
           placeholder="No mic? Type your counter-argument (Kannada, Hindi, Tamil, English…) and press Enter"
-          className="flex-1 rounded-xl border border-[#E5D8C5] bg-[#FBF6EE] px-3.5 py-2 text-xs text-[#2B2623] placeholder:text-[#8A7D6D] focus:border-[#D98A1F] focus:bg-white focus:outline-none"
+          className="flex-1 rounded-xl border border-[#E5D8C5] bg-[#FBF6EE] px-3.5 py-2 text-xs text-[#2B2623] placeholder:text-[#6B5E53] focus:border-[#D98A1F] focus:bg-white focus-visible:ring-2 focus-visible:ring-[#D98A1F]/40 focus:outline-none"
         />
         <button
           type="submit"
           disabled={!draft.trim() || isBargingIn}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-[#16213E] px-3.5 text-xs font-semibold text-[#FBF6EE] transition hover:bg-[#C84B31] disabled:cursor-not-allowed disabled:opacity-45"
+          className="flex h-9 items-center gap-1.5 rounded-xl bg-[#16213E] px-3.5 text-xs font-semibold text-[#FBF6EE] transition hover:bg-[#A73B26] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Send className="h-3.5 w-3.5" />
           Argue

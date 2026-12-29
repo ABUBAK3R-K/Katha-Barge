@@ -10,7 +10,11 @@ import {
   X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { activity, dayKey, memoryCard, putCard, recordDay, schedule, type Card } from "@/lib/practice";
+import type { DeskPage } from "./ReadingDesk";
+import { ExplainItBack } from "./ExplainItBack";
+import { useReadingHistory, type ReadingPosition } from "@/lib/useReadingHistory";
 import { BargeInControls } from "@/components/BargeInControls";
 import { DebateStage } from "@/components/DebateStage";
 import {
@@ -58,6 +62,8 @@ import type {
   LibraryBook,
 } from "@/types/book";
 
+const ReadingDesk = dynamic(() => import("./ReadingDesk").then(m=>m.ReadingDesk), {ssr:false});
+
 const BossFightModal = dynamic(
   () => import("@/components/BossFightModal").then((m) => m.BossFightModal),
   { ssr: false }
@@ -68,13 +74,6 @@ const TelemetryHudDrawer = dynamic(
     import("@/components/TelemetryHudDrawer").then((m) => m.TelemetryHudDrawer),
   { ssr: false }
 );
-
-const INITIAL_PRISM: PrismScores = {
-  surface_recall: 0.32,
-  deep_synthesis: 0.18,
-  core_misconception: 0.08,
-  ready_for_boss_fight: 0.2,
-};
 
 const SPEED_STORAGE_KEY = "katha-barge:playback-speed";
 const TOUR_SEEN_KEY = "katha-barge:tour-completed";
@@ -174,7 +173,7 @@ export function KathaBargeStudio() {
   const [volume, setVolume] = useState<number>(0.9);
   const [isMuted, setIsMuted] = useState<boolean>(false);
 
-  const [prismScores, setPrismScores] = useState<PrismScores>(INITIAL_PRISM);
+  const [prismScores, setPrismScores] = useState<PrismScores | null>(null);
   const [prismLatencyMs, setPrismLatencyMs] = useState<number | null>(null);
   const [prismDirective, setPrismDirective] =
     useState<PrismRoutingDirective | null>(null);
@@ -184,17 +183,37 @@ export function KathaBargeStudio() {
   const [liveHeardTranscript, setLiveHeardTranscript] = useState<string | null>(
     null
   );
-  const [notes, setNotes] = useState<MarginaliaNote[]>([]);
+  const [preview, setPreview] = useState(false);
+  const position = useMemo<ReadingPosition>(() => ({
+    book: activeBook, catalog: activeLibraryBook, chapters, chapter: activeChapterIndex,
+    turn: activeTurnIndex, turns, language: activeLang, style: styleMode,
+    access: activeBookMeta.accessType, preview,
+  }), [activeBook, activeLibraryBook, chapters, activeChapterIndex, activeTurnIndex, turns,
+    activeLang, styleMode, activeBookMeta.accessType, preview]);
+  const history = useReadingHistory(position,
+    (activeView === "studio" || isPlaying) && !tourOpen && !isSwitchingLang && !isIngesting && !loadingBookId);
+  const { setNotes, setReviews } = history;
+  const chapterKey = activeBook.id + ":" + activeChapterIndex;
+  const sourceLabel = BOOK_PRESETS.some(p => p.id === activeBook.id) ? "Study guide"
+    : activeBook.id.startsWith("custom-") ? "Uploaded excerpt"
+    : activeLibraryBook?.source === "arxiv" && activeBookMeta.accessType === "discussion_mode"
+      ? "Abstract / overview" : activeBookMeta.accessType === "discussion_mode" ? "Discussion overview"
+      : activeBookMeta.accessType === "open_pdf" ? "PDF excerpt" : "Chapter excerpt";
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
   const [telemetryDrawerOpen, setTelemetryDrawerOpen] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [desk,setDesk] = useState<{page:DeskPage;card?:Card}>();
+  const { setPractice } = history;
+  const progress = activity(history.practice.days);
   const [bossFightOpen, setBossFightOpen] = useState(false);
 
+  const tourReturnView = useRef<TourTargetView>("library");
   const openDashboardWithFirstVisitTour = useCallback(
     (targetView: "library" | "studio") => {
       setActiveView(targetView);
       try {
         if (!window.localStorage.getItem(TOUR_SEEN_KEY)) {
+          tourReturnView.current = targetView;
           setTourOpen(true);
         }
       } catch {}
@@ -203,6 +222,7 @@ export function KathaBargeStudio() {
   );
 
   const handleCloseTour = useCallback(() => {
+    setActiveView(tourReturnView.current);
     setTourOpen(false);
     try {
       window.localStorage.setItem(TOUR_SEEN_KEY, "1");
@@ -210,8 +230,10 @@ export function KathaBargeStudio() {
   }, []);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const loadedAudioSlotRef = useRef<string | null>(null);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaChunksRef = useRef<BlobPart[]>([]);
   const marginaliaInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -221,9 +243,15 @@ export function KathaBargeStudio() {
   const playbackRateRef = useRef(1.0);
   const volumeRef = useRef(0.9);
   const isMutedRef = useRef(false);
+  const activeLangRef = useRef<SupportedLanguageKey>(activeLang);
+  const styleModeRef = useRef<LanguageStyleMode>(styleMode);
+  const activeChapterIndexRef = useRef<number>(activeChapterIndex);
+  const activeBookIdRef = useRef<string>(activeBook.id);
 
   const langAbortRef = useRef<AbortController | null>(null);
   const bookAbortRef = useRef<AbortController | null>(null);
+  const pureAbortRef = useRef<AbortController | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
 
   const clientTtsCacheRef = useRef<
     Map<string, { audioBase64: string; mimeType: string; speakerId: string }>
@@ -258,6 +286,13 @@ export function KathaBargeStudio() {
   }, [isPlaying]);
 
   useEffect(() => {
+    activeLangRef.current = activeLang;
+    styleModeRef.current = styleMode;
+    activeChapterIndexRef.current = activeChapterIndex;
+    activeBookIdRef.current = activeBook.id;
+  }, [activeBook.id, activeChapterIndex, activeLang, styleMode]);
+
+  useEffect(() => {
     playbackRateRef.current = playbackRate;
     if (audioRef.current) {
       applyAudioSettings(
@@ -284,6 +319,7 @@ export function KathaBargeStudio() {
   }, []);
 
   const disposeCurrentAudio = useCallback(() => {
+    loadedAudioSlotRef.current = null;
     if (audioRef.current) {
       const current = audioRef.current;
       current.onended = null;
@@ -302,11 +338,59 @@ export function KathaBargeStudio() {
     }
   }, []);
 
+  const pausePlayback = useCallback(() => {
+    playbackGenerationRef.current += 1;
+    setIsPlaying(false);
+    isPlayingRef.current = false;
+    setIsLoadingAudio(false);
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+      } catch {}
+    }
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
   const stopAllPlayback = useCallback(() => {
     playbackGenerationRef.current += 1;
     setIsPlaying(false);
     isPlayingRef.current = false;
+    setIsLoadingAudio(false);
+    pureAbortRef.current?.abort();
+    exportAbortRef.current?.abort();
     disposeCurrentAudio();
+  }, [disposeCurrentAudio]);
+
+  // Clean up mic stream, MediaRecorder, pending network requests, and audio on unmount
+  useEffect(() => {
+    return () => {
+      langAbortRef.current?.abort();
+      bookAbortRef.current?.abort();
+      pureAbortRef.current?.abort();
+      exportAbortRef.current?.abort();
+      const rec = mediaRecorderRef.current;
+      if (rec) {
+        rec.ondataavailable = null;
+        rec.onstop = null;
+        if (rec.state !== "inactive") {
+          try {
+            rec.stop();
+          } catch {}
+        }
+        mediaRecorderRef.current = null;
+      }
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+      }
+      disposeCurrentAudio();
+    };
   }, [disposeCurrentAudio]);
 
   const fetchTurnAudio = useCallback(
@@ -321,7 +405,7 @@ export function KathaBargeStudio() {
       speakerId?: string;
       telemetry?: TelemetryEvent;
     }> => {
-      const slotKey = `${bookId}:${lang}:${turnIndex}:${turn.text.slice(0, 32)}`;
+      const slotKey = `${bookId}:ch${activeChapterIndexRef.current}:${lang}:${styleModeRef.current}:${turnIndex}:${turn.text.length}:${turn.text.slice(0, 32)}`;
       const cached = clientTtsCacheRef.current.get(slotKey);
       if (cached) {
         return {
@@ -399,7 +483,8 @@ export function KathaBargeStudio() {
     ) => {
       if (index < 0 || index >= currentTurns.length) {
         stopAllPlayback();
-        setActiveTurnIndex(0);
+        setIsLoadingAudio(false);
+        setActiveTurnIndex(Math.max(0, currentTurns.length - 1));
         return;
       }
 
@@ -432,9 +517,10 @@ export function KathaBargeStudio() {
             isMutedRef.current
           );
           audioRef.current = audio;
+          loadedAudioSlotRef.current = `${resolvedBookId}:ch${activeChapterIndexRef.current}:${lang}:${styleModeRef.current}:${index}:${turn.text.length}`;
 
           audio.onended = () => {
-            if (!isPlayingRef.current || playbackGenerationRef.current !== gen) {
+            if (!isPlayingRef.current || audioRef.current !== audio) {
               return;
             }
             if (index + 1 < currentTurns.length) {
@@ -445,7 +531,7 @@ export function KathaBargeStudio() {
           };
 
           audio.onerror = () => {
-            if (playbackGenerationRef.current !== gen) return;
+            if (audioRef.current !== audio) return;
             stopAllPlayback();
           };
 
@@ -542,20 +628,24 @@ export function KathaBargeStudio() {
       styleMode === "pure_regional" &&
       turns === activeBook.baseScript
     ) {
-      const cacheKey = `${activeBook.id}:${activeLang}:${styleMode}`;
+      const cacheKey = `${activeBook.id}:ch${activeChapterIndex}:${activeLang}:${styleMode}`;
       const cached = clientScriptCacheRef.current.get(cacheKey);
       if (cached) {
         setTurns(cached.turns);
         return cached.turns;
       }
+      pureAbortRef.current?.abort();
+      const controller = new AbortController();
+      pureAbortRef.current = controller;
       try {
         setIsSwitchingLang(true);
         const data = await fetchJsonSafe<{
-          script?: { turns: DebateTurn[]; keyterms: string[]; summary: string };
+          script?: { turns: DebateTurn[]; keyterms: string[]; summary: string; generatedBy?: string };
           telemetry?: TelemetryEvent[];
         }>("/api/debate/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             bookId: activeBook.id,
             title: activeBook.title,
@@ -565,9 +655,12 @@ export function KathaBargeStudio() {
             styleMode,
           }),
         });
+        if (controller.signal.aborted) return turns;
         if (data.telemetry) appendTelemetry(data.telemetry);
         if (data.script?.turns) {
+          setPreview(data.script.generatedBy === "fallback");
           setTurns(data.script.turns);
+          if (data.script.generatedBy === "fallback") return data.script.turns;
           clientScriptCacheRef.current.set(cacheKey, {
             turns: data.script.turns,
             keyterms: data.script.keyterms,
@@ -575,33 +668,82 @@ export function KathaBargeStudio() {
           });
           return data.script.turns;
         }
-      } catch {
-        // continue with base turns if adaptation fails
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return turns;
+        }
+        setPreview(true);
       } finally {
-        setIsSwitchingLang(false);
+        if (!controller.signal.aborted) {
+          setIsSwitchingLang(false);
+        }
       }
     }
     return turns;
-  }, [activeBook, activeLang, appendTelemetry, styleMode, turns]);
+  }, [activeBook, activeChapterIndex, activeLang, appendTelemetry, styleMode, turns]);
 
   const handleTogglePlay = useCallback(async () => {
     if (isPlaying) {
-      stopAllPlayback();
-    } else {
-      setIsLoadingAudio(true);
-      const latestTurns = await ensurePureScriptBeforePlay();
+      pausePlayback();
+      return;
+    }
+
+    const currentTurnItem = turns[activeTurnIndex];
+    const currentSlot = currentTurnItem
+      ? `${activeBook.id}:ch${activeChapterIndex}:${activeLang}:${styleMode}:${activeTurnIndex}:${currentTurnItem.text.length}`
+      : null;
+
+    if (
+      audioRef.current &&
+      currentSlot &&
+      loadedAudioSlotRef.current === currentSlot &&
+      !audioRef.current.ended
+    ) {
+      const resumeGen = ++playbackGenerationRef.current;
+      const el = audioRef.current;
+      applyAudioSettings(
+        el,
+        playbackRateRef.current,
+        volumeRef.current,
+        isMutedRef.current
+      );
       setIsPlaying(true);
       isPlayingRef.current = true;
-      void playTurnAt(activeTurnIndex, latestTurns, activeLang, activeBook.id);
+      try {
+        await el.play();
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (playbackGenerationRef.current === resumeGen) {
+          void playTurnAt(activeTurnIndex, turns, activeLang, activeBook.id);
+        }
+      }
+      return;
     }
+
+    const startGen = playbackGenerationRef.current;
+    setIsLoadingAudio(true);
+    const latestTurns = await ensurePureScriptBeforePlay();
+    if (
+      playbackGenerationRef.current !== startGen ||
+      activeBookIdRef.current !== activeBook.id
+    ) {
+      setIsLoadingAudio(false);
+      return;
+    }
+    setIsPlaying(true);
+    isPlayingRef.current = true;
+    void playTurnAt(activeTurnIndex, latestTurns, activeLang, activeBook.id);
   }, [
     activeBook.id,
+    activeChapterIndex,
     activeLang,
     activeTurnIndex,
     ensurePureScriptBeforePlay,
     isPlaying,
+    pausePlayback,
     playTurnAt,
-    stopAllPlayback,
+    styleMode,
+    turns,
   ]);
 
   const handleChangeSpeed = useCallback((newSpeed: number) => {
@@ -659,8 +801,9 @@ export function KathaBargeStudio() {
     async (
       newLang: SupportedLanguageKey,
       newStyle: LanguageStyleMode,
-      targetBook: BookPreset = activeBook
-    ): Promise<DebateTurn[]> => {
+      targetBook: BookPreset = activeBook,
+      overrideTurnIndex?: number
+    ): Promise<DebateTurn[] | null> => {
       langAbortRef.current?.abort();
       const controller = new AbortController();
       langAbortRef.current = controller;
@@ -673,9 +816,10 @@ export function KathaBargeStudio() {
       setStatusNotice(null);
 
       try {
-        const scriptCacheKey = `${targetBook.id}:${newLang}:${newStyle}`;
+        const scriptCacheKey = `${targetBook.id}:ch${activeChapterIndexRef.current}:${newLang}:${newStyle}`;
         const cachedScript = clientScriptCacheRef.current.get(scriptCacheKey);
         if (cachedScript) {
+          setPreview(false);
           setTurns(cachedScript.turns);
           setKeyterms(cachedScript.keyterms);
           setChapterSummary(cachedScript.summary);
@@ -690,11 +834,14 @@ export function KathaBargeStudio() {
               timestamp: new Date().toISOString(),
             },
           ]);
+          const baseIdx =
+            overrideTurnIndex !== undefined ? overrideTurnIndex : activeTurnIndex;
+          const targetIdx = Math.min(
+            baseIdx,
+            Math.max(0, cachedScript.turns.length - 1)
+          );
+          setActiveTurnIndex(targetIdx);
           if (wasPlaying && cachedScript.turns.length > 0) {
-            const targetIdx = Math.min(
-              activeTurnIndex,
-              cachedScript.turns.length - 1
-            );
             setIsPlaying(true);
             isPlayingRef.current = true;
             void playTurnAt(
@@ -729,9 +876,10 @@ export function KathaBargeStudio() {
           }),
         });
 
-        if (controller.signal.aborted) return targetBook.baseScript;
+        if (controller.signal.aborted) return null;
 
         if (data.script) {
+          setPreview(data.script.generatedBy === "fallback");
           setTurns(data.script.turns);
           setKeyterms(data.script.keyterms);
           setChapterSummary(data.script.summary);
@@ -746,8 +894,10 @@ export function KathaBargeStudio() {
               summary: data.script.summary,
             });
           }
+          const baseIdx =
+            overrideTurnIndex !== undefined ? overrideTurnIndex : activeTurnIndex;
           const targetIdx = Math.min(
-            activeTurnIndex,
+            baseIdx,
             Math.max(0, data.script.turns.length - 1)
           );
           setActiveTurnIndex(targetIdx);
@@ -771,7 +921,7 @@ export function KathaBargeStudio() {
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
-          return targetBook.baseScript;
+          return null;
         }
         setStatusNotice(
           err instanceof Error
@@ -783,7 +933,7 @@ export function KathaBargeStudio() {
           setIsSwitchingLang(false);
         }
       }
-      return targetBook.baseScript;
+      return null;
     },
     [activeBook, activeTurnIndex, appendTelemetry, playTurnAt, stopAllPlayback]
   );
@@ -802,10 +952,66 @@ export function KathaBargeStudio() {
     void regenerateForLanguageAndStyle(activeLang, nextStyle);
   }, [activeLang, regenerateForLanguageAndStyle, styleMode]);
 
+  function showDesk(page:DeskPage,card?:Card) {
+    stopAllPlayback();
+    setDesk({page,card});
+  }
+
+  const resetReading = useCallback(() => {
+    bookAbortRef.current?.abort();
+    langAbortRef.current?.abort();
+    stopAllPlayback();
+    setLoadingBookId(null);
+    setIsIngesting(false);
+    setIsSwitchingLang(false);
+    setLastBargeIn(null);
+    setPrismScores(null);
+    setPrismDirective(null);
+    setPrismLatencyMs(null);
+    setLiveHeardTranscript(null);
+    setBossFightOpen(false);
+    setIsBargingIn(false);
+    setIsInterrupting(false);
+    setStatusNotice(null);
+    wasPlayingBeforeBargeInRef.current = false;
+    const mic = mediaRecorderRef.current;
+    if (mic) {
+      mic.onstop = null;
+      mic.ondataavailable = null;
+      if (mic.state !== "inactive") mic.stop();
+    }
+    mediaStreamRef.current?.getTracks().forEach(track => track.stop());
+    mediaStreamRef.current = null;
+  }, [stopAllPlayback]);
+
+  function restore(entry: ReadingPosition) {
+    resetReading();
+    setActiveBook(entry.book);
+    activeBookIdRef.current = entry.book.id;
+    setActiveLibraryBook(entry.catalog);
+    setActiveBookMeta({ accessType: entry.access, coverUrl: entry.catalog?.coverUrl, region: entry.catalog?.region });
+    setChapters(entry.chapters);
+    setActiveChapterIndex(entry.chapter);
+    activeChapterIndexRef.current = entry.chapter;
+    setActiveTurnIndex(entry.turn);
+    setTurns(entry.turns);
+    setKeyterms(entry.book.keyterms);
+    setChapterSummary(entry.book.summary);
+    setActiveLang(entry.language);
+    setStyleMode(entry.style);
+    setPreview(entry.preview);
+    setActiveView("studio");
+  }
+
   const handleSelectPreset = useCallback(
-    async (preset: BookPreset): Promise<DebateTurn[]> => {
-      stopAllPlayback();
+    async (preset: BookPreset): Promise<DebateTurn[] | null> => {
+      resetReading();
+      setPreview(Boolean(preset.preview));
+      setTurns(preset.baseScript);
+      setKeyterms(preset.keyterms);
+      setChapterSummary(preset.summary);
       setActiveBook(preset);
+      activeBookIdRef.current = preset.id;
       setActiveBookMeta({
         coverUrl:
           preset.id === "arthashastra"
@@ -820,15 +1026,12 @@ export function KathaBargeStudio() {
         { id: "ch-1", title: preset.subtitle, content: preset.excerptMarkdown },
       ]);
       setActiveChapterIndex(0);
+      activeChapterIndexRef.current = 0;
       setActiveLibraryBook(null);
-      setLastBargeIn(null);
       setActiveTurnIndex(0);
-      setPrismScores(INITIAL_PRISM);
-      setPrismDirective(null);
-      setPrismLatencyMs(null);
       setActiveView("studio");
 
-      if (activeLang === "hi" && styleMode === "codemix") {
+      if (activeLang === "hi" && styleMode === "codemix" && BOOK_PRESETS.some(book => book.id === preset.id)) {
         const langConfig = getLanguageConfig("hi");
         const mappedTurns = preset.baseScript.map((t) => ({
           ...t,
@@ -840,9 +1043,9 @@ export function KathaBargeStudio() {
         return mappedTurns;
       }
 
-      return await regenerateForLanguageAndStyle(activeLang, styleMode, preset);
+      return await regenerateForLanguageAndStyle(activeLang, styleMode, preset, 0);
     },
-    [activeLang, regenerateForLanguageAndStyle, stopAllPlayback, styleMode]
+    [activeLang, regenerateForLanguageAndStyle, resetReading, styleMode]
   );
 
   const handleQuickListenFlagship = useCallback(() => {
@@ -854,35 +1057,32 @@ export function KathaBargeStudio() {
       }
       return;
     }
+    const callGen = playbackGenerationRef.current + 1;
     void handleSelectPreset(flagship).then((freshTurns) => {
-      if (freshTurns.length > 0) {
-        setIsPlaying(true);
-        isPlayingRef.current = true;
-        setActiveTurnIndex(0);
-        void playTurnAt(0, freshTurns, activeLang, flagship.id);
+      if (
+        !freshTurns ||
+        freshTurns.length === 0 ||
+        activeBookIdRef.current !== flagship.id ||
+        playbackGenerationRef.current > callGen
+      ) {
+        return;
       }
+      setIsPlaying(true);
+      isPlayingRef.current = true;
+      setActiveTurnIndex(0);
+      void playTurnAt(0, freshTurns, activeLangRef.current, flagship.id);
     });
-  }, [activeBook.id, activeLang, handleSelectPreset, handleTogglePlay, playTurnAt]);
+  }, [activeBook.id, handleSelectPreset, handleTogglePlay, playTurnAt]);
 
   const handleLoadLibraryBook = useCallback(
     async (book: LibraryBook, chapterIdx = 0) => {
-      bookAbortRef.current?.abort();
+      resetReading();
       const controller = new AbortController();
       bookAbortRef.current = controller;
 
-      stopAllPlayback();
       setLoadingBookId(book.id);
       setStatusNotice(null);
-
-      // Optimistically switch into Studio view with book header while debate loads
-      setActiveLibraryBook(book);
-      setActiveBookMeta({
-        coverUrl: book.coverUrl,
-        region: book.region,
-        accessType: book.accessType,
-      });
       setIsSwitchingLang(true);
-      setActiveView("studio");
 
       try {
         const data = await fetchJsonSafe<{
@@ -890,7 +1090,7 @@ export function KathaBargeStudio() {
           book?: LibraryBook;
           chapters?: BookChapter[];
           activeChapterIndex?: number;
-          script?: { turns: DebateTurn[]; keyterms: string[]; summary: string };
+          script?: { turns: DebateTurn[]; keyterms: string[]; summary: string; generatedBy?: string };
           telemetry?: TelemetryEvent[];
         }>("/api/library/load-book", {
           method: "POST",
@@ -912,6 +1112,7 @@ export function KathaBargeStudio() {
             return exists ? prev : [data.preset!, ...prev.slice(0, 8)];
           });
           setActiveBook(data.preset);
+          activeBookIdRef.current = data.preset.id;
         }
         setActiveLibraryBook(data.book || book);
         setActiveBookMeta({
@@ -920,17 +1121,17 @@ export function KathaBargeStudio() {
           accessType: data.book?.accessType || book.accessType,
         });
         setChapters(data.chapters || []);
-        setActiveChapterIndex(data.activeChapterIndex ?? 0);
+        const nextChapIdx = data.activeChapterIndex ?? 0;
+        setActiveChapterIndex(nextChapIdx);
+        activeChapterIndexRef.current = nextChapIdx;
         if (data.script) {
+          setPreview(data.script.generatedBy === "fallback");
           setTurns(data.script.turns);
           setKeyterms(data.script.keyterms);
           setChapterSummary(data.script.summary);
         }
         setActiveTurnIndex(0);
-        setLastBargeIn(null);
-        setPrismScores(INITIAL_PRISM);
-        setPrismDirective(null);
-        setPrismLatencyMs(null);
+        setActiveView("studio");
         if (data.telemetry) appendTelemetry(data.telemetry);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
@@ -944,7 +1145,7 @@ export function KathaBargeStudio() {
         }
       }
     },
-    [activeLang, appendTelemetry, stopAllPlayback, styleMode]
+    [activeLang, appendTelemetry, resetReading, styleMode]
   );
 
   const resumeDebateFromTurn = useCallback(
@@ -960,18 +1161,22 @@ export function KathaBargeStudio() {
   const processBargeInPayload = useCallback(
     async (payload: {
       text?: string;
+      question?: string;
       audioBlob?: Blob;
     }): Promise<BargeInResponse | null> => {
-      const shouldResumeAfterReply =
-        wasPlayingBeforeBargeInRef.current || isPlayingRef.current;
+      if (isIngesting || loadingBookId || isSwitchingLang) return null;
+      const shouldResumeAfterReply = activeTurnIndex + 1 < turns.length &&
+        (wasPlayingBeforeBargeInRef.current || isPlayingRef.current);
       wasPlayingBeforeBargeInRef.current = false;
       stopAllPlayback();
+      const bargeGen = playbackGenerationRef.current;
+      const bargeBookId = activeBook.id;
       setIsBargingIn(true);
       setLiveHeardTranscript(null);
       setStatusNotice(null);
 
       try {
-        const currentTurnText = turns[activeTurnIndex]?.text || "";
+        const currentTurnText = payload.question || turns[activeTurnIndex]?.text || "";
         let resolvedTranscript = (payload.text || "").trim();
 
         if (payload.audioBlob) {
@@ -981,7 +1186,7 @@ export function KathaBargeStudio() {
           );
           const sttForm = new FormData();
           sttForm.append("audio", prepared.blob, prepared.filename);
-          sttForm.append("bookId", activeBook.id);
+          sttForm.append("bookId", bargeBookId);
           sttForm.append("language", activeLang);
           sttForm.append("keyterms", JSON.stringify(keyterms.slice(0, 50)));
 
@@ -992,6 +1197,13 @@ export function KathaBargeStudio() {
             method: "POST",
             body: sttForm,
           });
+
+          if (
+            playbackGenerationRef.current !== bargeGen ||
+            activeBookIdRef.current !== bargeBookId
+          ) {
+            return null;
+          }
 
           if (sttData.telemetry) {
             appendTelemetry([sttData.telemetry]);
@@ -1010,16 +1222,23 @@ export function KathaBargeStudio() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             transcript: resolvedTranscript,
-            bookId: activeBook.id,
+            bookId: bargeBookId,
             bookTitle: activeBook.title,
             chapterSummary,
             currentTurnText,
-            excerptMarkdown: activeBook.excerptMarkdown,
+            excerptMarkdown: activeBook.excerptMarkdown.slice(0,12000),
             keyterms,
             language: activeLang,
             styleMode,
           }),
         });
+
+        if (
+          playbackGenerationRef.current !== bargeGen ||
+          activeBookIdRef.current !== bargeBookId
+        ) {
+          return null;
+        }
 
         setLiveHeardTranscript(null);
         setPrismScores(data.prismScores);
@@ -1046,21 +1265,43 @@ export function KathaBargeStudio() {
             isMutedRef.current
           );
           audioRef.current = replyAudio;
+          loadedAudioSlotRef.current = null;
           replyAudio.onended = () => {
-            if (shouldResumeAfterReply) {
+            if (
+              shouldResumeAfterReply &&
+              playbackGenerationRef.current === bargeGen
+            ) {
               resumeDebateFromTurn(nextDebateIndex);
             }
           };
-          void replyAudio.play().catch(() => {});
+          replyAudio.onerror = () => {
+            if (
+              shouldResumeAfterReply &&
+              playbackGenerationRef.current === bargeGen
+            ) {
+              resumeDebateFromTurn(nextDebateIndex);
+            }
+          };
+          void replyAudio.play().catch(() => {
+            if (
+              shouldResumeAfterReply &&
+              playbackGenerationRef.current === bargeGen
+            ) {
+              resumeDebateFromTurn(nextDebateIndex);
+            }
+          });
         } else if (
           typeof window !== "undefined" &&
           "speechSynthesis" in window &&
-          data.hostReply
+          data.responseMode === "live" && data.hostReply
         ) {
           const u = new SpeechSynthesisUtterance(data.hostReply);
           u.lang = getLanguageConfig(activeLang).restCode;
           u.onend = () => {
-            if (shouldResumeAfterReply) {
+            if (
+              shouldResumeAfterReply &&
+              playbackGenerationRef.current === bargeGen
+            ) {
               resumeDebateFromTurn(nextDebateIndex);
             }
           };
@@ -1072,6 +1313,7 @@ export function KathaBargeStudio() {
 
         return data;
       } catch (err) {
+        if (playbackGenerationRef.current !== bargeGen) return null;
         setLiveHeardTranscript(null);
         setStatusNotice(
           err instanceof Error ? err.message : "Failed to score barge-in."
@@ -1087,6 +1329,9 @@ export function KathaBargeStudio() {
       activeTurnIndex,
       appendTelemetry,
       chapterSummary,
+      isIngesting,
+      loadingBookId,
+      isSwitchingLang,
       keyterms,
       resumeDebateFromTurn,
       stopAllPlayback,
@@ -1096,6 +1341,7 @@ export function KathaBargeStudio() {
   );
 
   const handleStartVoiceBargeIn = useCallback(async () => {
+    if (isIngesting || loadingBookId || isSwitchingLang || isBargingIn) return;
     wasPlayingBeforeBargeInRef.current = isPlayingRef.current;
     stopAllPlayback();
     setStatusNotice(null);
@@ -1111,7 +1357,13 @@ export function KathaBargeStudio() {
     }
 
     try {
+      const generation = playbackGenerationRef.current;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (generation !== playbackGenerationRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
       const preferredMime = pickSupportedRecorderMimeType();
       const recorder = preferredMime
         ? new MediaRecorder(stream, { mimeType: preferredMime })
@@ -1124,6 +1376,7 @@ export function KathaBargeStudio() {
 
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (mediaStreamRef.current === stream) mediaStreamRef.current = null;
         const rawMime = recorder.mimeType || preferredMime || "audio/webm";
         const baseMime = rawMime.split(";")[0].trim() || "audio/webm";
         const blob = new Blob(mediaChunksRef.current, { type: baseMime });
@@ -1142,7 +1395,7 @@ export function KathaBargeStudio() {
         "Mic permission denied — use the instant text fallback in Studio!"
       );
     }
-  }, [processBargeInPayload, stopAllPlayback]);
+  }, [processBargeInPayload, stopAllPlayback, isIngesting, loadingBookId, isSwitchingLang, isBargingIn]);
 
   const handleStopVoiceBargeIn = useCallback(() => {
     if (
@@ -1157,7 +1410,9 @@ export function KathaBargeStudio() {
 
   const handleUploadFile = useCallback(
     async (file: File) => {
-      stopAllPlayback();
+      resetReading();
+      const controller = new AbortController();
+      bookAbortRef.current = controller;
       setIsIngesting(true);
       setStatusNotice(null);
 
@@ -1169,12 +1424,16 @@ export function KathaBargeStudio() {
 
         const data = await fetchJsonSafe<{
           preset?: BookPreset;
-          script?: { turns: DebateTurn[]; keyterms: string[]; summary: string };
+          script?: { turns: DebateTurn[]; keyterms: string[]; summary: string; generatedBy?: string };
           telemetry?: TelemetryEvent[];
-        }>("/api/ingest", { method: "POST", body: form });
+        }>("/api/ingest", { method: "POST", body: form, signal: controller.signal });
+        if (controller.signal.aborted) return;
 
         if (data.preset) {
-          setLibrary((prev) => [data.preset!, ...prev]);
+          setLibrary(prev => [data.preset!, ...prev.filter(p => p.id !== data.preset!.id)]);
+          setActiveLibraryBook(null);
+          activeBookIdRef.current = data.preset.id;
+          activeChapterIndexRef.current = 0;
           setActiveBook(data.preset);
           setActiveBookMeta({
             coverUrl: null,
@@ -1191,6 +1450,7 @@ export function KathaBargeStudio() {
           setActiveChapterIndex(0);
         }
         if (data.script) {
+          setPreview(data.script.generatedBy === "fallback");
           setTurns(data.script.turns);
           setKeyterms(data.script.keyterms);
           setChapterSummary(data.script.summary);
@@ -1199,14 +1459,15 @@ export function KathaBargeStudio() {
         if (data.telemetry) appendTelemetry(data.telemetry);
         setActiveView("studio");
       } catch (err) {
+        if (controller.signal.aborted) return;
         setStatusNotice(
           err instanceof Error ? err.message : "Could not parse uploaded file."
         );
       } finally {
-        setIsIngesting(false);
+        if (!controller.signal.aborted) setIsIngesting(false);
       }
     },
-    [activeLang, appendTelemetry, stopAllPlayback, styleMode]
+    [activeLang, appendTelemetry, resetReading, styleMode]
   );
 
   const handleAddMarginalia = useCallback(
@@ -1228,6 +1489,7 @@ export function KathaBargeStudio() {
       const note: MarginaliaNote = {
         id: `note-${Date.now()}`,
         bookId: activeBook.id,
+        chapterIndex: activeChapterIndex,
         language: activeLang,
         text: data.editedText || rawText,
         rawTranscript: rawText,
@@ -1236,8 +1498,9 @@ export function KathaBargeStudio() {
         source: "typed",
       };
       setNotes((prev) => [note, ...prev]);
+      setPractice(prev=>recordDay(prev));
     },
-    [activeBook.id, activeLang, activeTurnIndex, appendTelemetry, keyterms]
+    [activeBook.id, activeChapterIndex, activeLang, activeTurnIndex, appendTelemetry, keyterms, setNotes, setPractice]
   );
 
   const handleAddVoiceMarginalia = useCallback(
@@ -1264,20 +1527,25 @@ export function KathaBargeStudio() {
       const note: MarginaliaNote = {
         id: `note-${Date.now()}`,
         bookId: activeBook.id,
+        chapterIndex: activeChapterIndex,
         language: activeLang,
-        text: data.editedText || "Voice marginalia captured.",
+        text: data.editedText || data.rawTranscript || "",
         rawTranscript: data.rawTranscript,
         turnIndex: activeTurnIndex,
         createdAt: new Date().toISOString(),
         source: "dictate",
       };
       setNotes((prev) => [note, ...prev]);
+      setPractice(prev=>recordDay(prev));
     },
-    [activeBook.id, activeLang, activeTurnIndex, appendTelemetry, keyterms]
+    [activeBook.id, activeChapterIndex, activeLang, activeTurnIndex, appendTelemetry, keyterms, setNotes, setPractice]
   );
 
   const handleDownloadDebateAudio = useCallback(async () => {
     if (isDownloadingAudio) return;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
     setIsDownloadingAudio(true);
     setDownloadProgress(null);
     setStatusNotice(null);
@@ -1288,6 +1556,7 @@ export function KathaBargeStudio() {
         bookTitle: activeBook.title,
         language: activeLang,
         turns: latestTurns,
+        signal: controller.signal,
         fetchTurnAudio: async (bId, idx, turn, lang) => {
           const res = await fetchTurnAudio(bId, idx, turn, lang);
           if (res.telemetry) {
@@ -1298,14 +1567,20 @@ export function KathaBargeStudio() {
         onProgress: (current, total) => setDownloadProgress({ current, total }),
       });
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       setStatusNotice(
         err instanceof Error
           ? err.message
           : "Could not bundle full debate audio."
       );
     } finally {
-      setIsDownloadingAudio(false);
-      setDownloadProgress(null);
+      if (!controller.signal.aborted) {
+        setIsDownloadingAudio(false);
+        setDownloadProgress(null);
+      } else {
+        setIsDownloadingAudio(false);
+        setDownloadProgress(null);
+      }
     }
   }, [
     activeBook.id,
@@ -1344,6 +1619,7 @@ export function KathaBargeStudio() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (tourOpen || bossFightOpen || desk || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const isInteractive =
         target?.tagName === "INPUT" ||
@@ -1399,7 +1675,10 @@ export function KathaBargeStudio() {
     handleStartVoiceBargeIn,
     handleStopVoiceBargeIn,
     handleTogglePlay,
+    bossFightOpen,
+    desk,
     isInterrupting,
+    tourOpen,
   ]);
 
   const activeLangConfig = getLanguageConfig(activeLang);
@@ -1417,6 +1696,7 @@ export function KathaBargeStudio() {
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
+          e.currentTarget.value = "";
           if (f) void handleUploadFile(f);
         }}
       />
@@ -1440,13 +1720,13 @@ export function KathaBargeStudio() {
                 <h1 className="font-editorial text-xl font-bold tracking-tight text-[#16213E]">
                   Katha-Barge
                 </h1>
-                <span className="hidden items-center gap-1 rounded-full border border-[#D98A1F]/35 bg-[#F3E9D8] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#C84B31] sm:inline-flex">
+                <span className="hidden items-center gap-1 rounded-full border border-[#D98A1F]/35 bg-[#F3E9D8] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#99351F] sm:inline-flex">
                   <Sparkles className="h-2.5 w-2.5" />
                   Sabha Edition
                 </span>
               </div>
               <p className="hidden text-[11px] text-[#62564B] md:block">
-                10 Indian Languages · 90%+ Pure Regional · Sarvam AI
+                10 Indian Languages · Native script · Sarvam AI
               </p>
             </div>
           </button>
@@ -1513,7 +1793,7 @@ export function KathaBargeStudio() {
             <button
               type="button"
               onClick={() => uploadInputRef.current?.click()}
-              className="hidden items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-[#62564B] transition hover:text-[#C84B31] sm:flex"
+              className="hidden items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-[#62564B] transition hover:text-[#99351F] sm:flex"
             >
               <FileUp className="h-3.5 w-3.5" />
               <span>Upload Book</span>
@@ -1523,7 +1803,7 @@ export function KathaBargeStudio() {
               onClick={() => openDashboardWithFirstVisitTour("studio")}
               className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
                 activeView === "studio"
-                  ? "bg-[#C84B31] text-[#FBF6EE] shadow-xs"
+                  ? "bg-[#A73B26] text-[#FBF6EE] shadow-xs"
                   : "text-[#62564B] hover:text-[#16213E]"
               }`}
             >
@@ -1556,10 +1836,10 @@ export function KathaBargeStudio() {
 
             <button
               type="button"
-              onClick={() => setTourOpen(true)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E5D8C5] bg-[#FFFDF9] px-3 text-xs font-semibold text-[#16213E] transition hover:border-[#C84B31] hover:text-[#C84B31] focus-visible:ring-2 focus-visible:ring-[#D98A1F] focus-visible:outline-none"
+              onClick={() => { tourReturnView.current = activeView; setTourOpen(true); }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E5D8C5] bg-[#FFFDF9] px-3 text-xs font-semibold text-[#16213E] transition hover:border-[#C84B31] hover:text-[#99351F] focus-visible:ring-2 focus-visible:ring-[#D98A1F] focus-visible:outline-none"
             >
-              <Compass className="h-3.5 w-3.5 text-[#C84B31]" />
+              <Compass className="h-3.5 w-3.5 text-[#99351F]" />
               <span className="hidden sm:inline">Tour</span>
             </button>
           </div>
@@ -1586,9 +1866,37 @@ export function KathaBargeStudio() {
       )}
 
       {/* MAIN WORKSPACE WITH RESPONSIVE BOTTOM PADDING FOR SPOTIFY DOCK */}
-      <main className="mx-auto w-full max-w-[1520px] flex-1 px-4 py-5 pb-40 sm:pb-36 md:pb-32">
+      <main className="mx-auto w-full max-w-[1520px] flex-1 px-4 py-5 pb-52 sm:pb-36 md:pb-32">
+        <section aria-label="Reading desk shortcuts" className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-[#ddceb8] bg-[#fffdf9] p-3 text-xs text-[#16213E]">
+          <div className="mr-auto px-1">
+            <h2 className="font-editorial text-lg font-bold">Reading desk</h2>
+            <p>{progress.streak} day streak · {progress.count}/{history.practice.goal} days this week</p>
+          </div>
+          {activeView==="studio" && <button className="min-h-10 rounded-xl border border-[#15594f] px-3 font-semibold text-[#15594f]"
+            disabled={history.practice.days.includes(dayKey())} onClick={()=>setPractice(prev=>recordDay(prev))}>
+            {history.practice.days.includes(dayKey())?"Read today ✓":"Mark today as read"}</button>}
+          {(["Daily recall","Knowledge graph","Cross-book debate","Reading clubs"] as const).map((label,i)=>
+            <button key={label} disabled={isInterrupting || isBargingIn || isIngesting || isSwitchingLang}
+              className={"min-h-10 rounded-xl px-3 font-semibold transition disabled:opacity-60 "+(i===0?"bg-[#15594F] text-white":"bg-[#f4ecdf] hover:bg-[#eadbc7]")}
+              onClick={()=>showDesk(label)}>{label}{i===0 && history.practice.cards.some(c=>c.due<=Date.now())?" · "+history.practice.cards.filter(c=>c.due<=Date.now()).length+" due":""}</button>)}
+        </section>
+        {history.failed && <p role="alert" className="mb-3 text-sm text-[#862916]">Browser storage unavailable. Changes may only last this session.</p>}
         {activeView === "library" ? (
           <div className="animate-fade-up">
+            {history.saved.length > 0 && <section className="mb-4 rounded-2xl border border-[#dbcbaa] bg-[#fffdf9] p-4">
+              <h2 className="font-editorial text-lg font-bold text-[#16213E]">Continue reading</h2>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {history.saved.map(entry => {
+                  const due = history.reviews[entry.book.id + ":" + entry.chapter];
+                  return <button type="button" key={entry.book.id} onClick={() => restore(entry)}
+                    className="max-w-full rounded-xl border border-[#C6B896] px-4 py-2 text-left text-sm font-bold text-[#16213E] hover:bg-[#FBF6EE]">
+                    <span className="block truncate">{entry.book.title}</span>
+                    <span className="text-xs font-normal text-[#15594F]">Chapter {entry.chapter + 1} · Turn {entry.turn + 1} · {entry.language.toUpperCase()}
+                      {due && (due <= Date.now() ? " · Review due" : " · Review " + new Date(due).toLocaleDateString())}</span>
+                  </button>;
+                })}
+              </div>
+            </section>}
             <LibraryExplorer
               activeBookId={activeBook.id}
               loadingBookId={loadingBookId}
@@ -1606,10 +1914,14 @@ export function KathaBargeStudio() {
               <PresetSelector
                 presets={library}
                 activeBookId={activeBook.id}
-                bossFightProgress={prismScores.ready_for_boss_fight * 100}
-                onSelectPreset={(preset) => void handleSelectPreset(preset)}
+                bossFightProgress={prismScores ? prismScores.ready_for_boss_fight * 100 : null}
+                onSelectPreset={preset => {
+                  const recent = history.saved.find(entry => entry.book.id === preset.id);
+                  if (recent) restore(recent);
+                  else void handleSelectPreset(preset);
+                }}
                 onUploadFile={handleUploadFile}
-                onTriggerBossFight={() => setBossFightOpen(true)}
+                onTriggerBossFight={() => {stopAllPlayback();setBossFightOpen(true);}}
                 isIngesting={isIngesting}
               />
             </div>
@@ -1623,6 +1935,10 @@ export function KathaBargeStudio() {
               />
 
               <DebateStage
+                key={"stage:" + chapterKey}
+                source={activeBook.excerptMarkdown.slice(0,12000)}
+                sourceLabel={sourceLabel}
+                preview={preview}
                 bookTitle={activeBook.title}
                 bookSubtitle={activeBook.subtitle}
                 accessType={activeBookMeta.accessType}
@@ -1662,6 +1978,7 @@ export function KathaBargeStudio() {
               />
 
               <BargeInControls
+                key={"controls:" + chapterKey}
                 isBargingIn={isBargingIn}
                 isInterrupting={isInterrupting}
                 sampleBargeIns={activeBook.sampleBargeIns}
@@ -1671,6 +1988,13 @@ export function KathaBargeStudio() {
                 onStartVoiceBargeIn={() => void handleStartVoiceBargeIn()}
                 onStopVoiceBargeIn={handleStopVoiceBargeIn}
               />
+              <ExplainItBack key={"recall:" + chapterKey + ":" + activeLang} book={activeBook} language={activeLang}
+                due={history.reviews[chapterKey]} onStart={stopAllPlayback}
+                onReview={(question,reference) => {
+                  const next = schedule(memoryCard(activeBook,activeChapterIndex,"recall",question,reference),true);
+                  setPractice(prev=>recordDay(putCard(prev,next)));
+                  setReviews(prev => ({ ...prev, [chapterKey]: next.due }));
+                }} />
             </div>
 
             {/* RIGHT RAIL (Desktop 3 cols) */}
@@ -1683,8 +2007,11 @@ export function KathaBargeStudio() {
               />
 
               <MarginaliaDrawer
-                notes={notes}
-                bookTitle={activeBook.title}
+                onCard={note=>showDesk("Daily recall",memoryCard(activeBook,activeChapterIndex,note.id,
+                  "What did I take away from turn " + ((note.turnIndex ?? 0)+1) + "?",note.text))}
+                key={chapterKey}
+                notes={history.notes.filter(note => note.bookId === activeBook.id && note.chapterIndex === activeChapterIndex)}
+                bookTitle={activeBook.title + " · Chapter " + (activeChapterIndex + 1)}
                 inputRef={marginaliaInputRef}
                 onAddNote={handleAddMarginalia}
                 onAddVoiceNote={handleAddVoiceMarginalia}
@@ -1692,6 +2019,17 @@ export function KathaBargeStudio() {
             </div>
           </div>
         )}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-[#51483D]">
+          {history.paused ? <>
+            Saving paused for this session.
+            <button className="min-h-9 font-semibold underline" onClick={history.resume}>Resume saving</button>
+          </> : <>
+            This browser saves your last five excerpts, including uploads, plus progress, memory cards, reading days and notes.
+            <button type="button" className="min-h-9 font-semibold underline" onClick={() => {
+              if (window.confirm("Delete saved readings, notes, goals, activity and cards from this browser?")) history.clear();
+            }}>Clear reading history</button>
+          </>}
+        </div>
       </main>
 
       <TelemetryHudDrawer
@@ -1759,17 +2097,17 @@ export function KathaBargeStudio() {
         onOpenStudio={() => setActiveView("studio")}
       />
 
-      <BossFightModal
-        open={bossFightOpen}
-        preset={activeBook}
+      {desk && <ReadingDesk initial={desk} history={history} position={position} close={()=>setDesk(undefined)}
+        openBook={entry=>{setDesk(undefined);restore(entry);}}
+        openGuide={book=>{setDesk(undefined);void handleSelectPreset(book);}} />}
+      {bossFightOpen && <BossFightModal preset={activeBook} chapter={activeChapterIndex} language={activeLang}
         onClose={() => setBossFightOpen(false)}
-        onSubmitAnswer={(ans) => processBargeInPayload({ text: ans })}
-      />
+        onRate={(card,known)=>setPractice(prev=>recordDay(putCard(prev,schedule(card,known))))} />}
 
       <GuidedTourModal
         open={tourOpen}
         onClose={handleCloseTour}
-        onNavigateView={(v) => setActiveView(v)}
+        onNavigateView={setActiveView}
       />
     </div>
   );

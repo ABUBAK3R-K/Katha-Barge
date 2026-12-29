@@ -1,12 +1,21 @@
 import dns from "node:dns";
 import { NextRequest, NextResponse } from "next/server";
 import { LIBRARY_CATALOG } from "@/lib/library";
+import { checkRateLimit } from "@/lib/rateLimit";
+import { readTextWithByteCap } from "@/lib/security";
 import type { LibraryBook } from "@/types/book";
 
 dns.setDefaultResultOrder("ipv4first");
 
 function clean(s = "") {
-  return s.replace(/\s+/g, " ").trim();
+  return s
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function buildKeyterms(title: string, author: string, extra: string[] = []): string[] {
@@ -93,7 +102,7 @@ async function searchOpenLibrary(q: string): Promise<LibraryBook[]> {
         title,
         author,
         coverUrl: d.cover_i
-          ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg`
+          ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg?default=false`
           : null,
         category: "Trending & Popular Now",
         subtags: subjects,
@@ -162,7 +171,7 @@ async function searchArxiv(q: string): Promise<LibraryBook[]> {
     { signal: AbortSignal.timeout(3000) }
   );
   if (!res.ok) return [];
-  const xml = await res.text();
+  const xml = await readTextWithByteCap(res, 1_000_000);
   const entries = xml.split("<entry>").slice(1);
   return entries
     .map((entry, idx) => {
@@ -200,6 +209,14 @@ async function searchArxiv(q: string): Promise<LibraryBook[]> {
 }
 
 export async function GET(req: NextRequest) {
+  const rl = await checkRateLimit(req, "library-search", 40, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Too many searches. Retry in ${rl.retryAfterSec}s.` },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
+
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") || "").trim().slice(0, 200);
   const sourceFilter = searchParams.get("source") || "all";

@@ -6,11 +6,11 @@ import { readJsonBodySafe } from "@/lib/security";
 export const maxDuration = 30;
 
 export async function POST(req: NextRequest) {
-  const rl = checkRateLimit(req, "embeddings", 30, 60_000);
+  const rl = await checkRateLimit(req, "embeddings", 30, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 

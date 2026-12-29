@@ -28,7 +28,7 @@ export function splitBookIntoChapters(
 
   const lines = cleaned.split("\n");
   const chapterRegex =
-    /^(?:#{1,3}\s+.+|(?:CHAPTER|BOOK|PART|ACT|CANTO|SECTION|STORY)\s+(?:[IVXLCDM]+|\d+)(?:[.:—–-].*)?|(?:[IVXLCDM]{1,6})\.\s+[A-Z].+)$/;
+    /^(?:#{1,3}\s+.+|(?:CHAPTER|BOOK|PART|ACT|CANTO|SECTION|STORY)\s+(?:[IVXLCDM]+|\d+)(?:[.:—–-].*)?|(?:I{1,3}|IV|VI{0,3}|IX|X{1,3}I{0,3}|XL|L)\.\s+[A-Z][A-Za-z0-9\s,'’:-]{2,})$/;
 
   const chapters: BookChapter[] = [];
   let currentTitle = `${bookTitle} · Chapter 1`;

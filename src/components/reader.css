@@ -1,0 +1,24 @@
+.reader {
+  width:min(94vw, 820px); margin:auto; max-height:88dvh; overflow:auto;
+  border:1px solid #d4c2a7; border-radius:22px; background:#fbf6ee; color:#16213e;
+  box-shadow:0 24px 90px #111c3f40; font-size:14px; line-height:1.55;
+  overflow-wrap:anywhere; overscroll-behavior:contain;
+}
+.reader::backdrop {background:#0a1736aa}
+.reader h3 {font:700 1.4rem/1.2 var(--font-serif),serif}
+.reader .paper {background:#fffdf9; border:1px solid #ddceb8; border-radius:16px; padding:1rem; min-width:0}
+.reader .small {font-size:.78rem;color:#574e41}
+.reader .eyebrow {color:#15594f;font-weight:750;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase}
+.reader :is(input,select,textarea) {background:white; padding:.6rem; border:1px solid #97866e; border-radius:10px; width:100%; min-width:0; color:#16213e}
+.reader label {display:block;font-weight:600;font-size:.83rem}
+.reader :is(button,summary) {cursor:pointer}
+.reader :is(.quiet,.primary,.action) {display:inline-flex;align-items:center;justify-content:center;gap:.35rem;border-radius:12px;padding:.53rem .85rem;font-weight:700;font-size:.8rem;min-height:40px}
+.reader .primary {background:#16213e;color:#fffdf9}
+.reader .action {background:#15594f;color:white}
+.reader .quiet {background:#fffdf9;border:1px solid #cec1ad}
+.reader .quiet:hover {background:#f4e4cd}
+.reader button:disabled {cursor:default;opacity:.58}
+.reader :focus-visible {outline:3px solid #af4229;outline-offset:2px}
+.reader .row {display:flex;flex-wrap:wrap;align-items:center;gap:.55rem}
+.reader .tile {padding:.7rem;border-radius:10px;background:#f4ecdf}
+.reader .active {background:#16213e;color:white}

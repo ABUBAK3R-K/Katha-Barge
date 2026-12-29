@@ -2,17 +2,22 @@ import { NextRequest, NextResponse } from "next/server";
 import { normalizeLanguageKey } from "@/lib/languages";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { dictateWithSarvam } from "@/lib/sarvam";
-import { parseKeytermsSafe, readJsonBodySafe } from "@/lib/security";
+import {
+  isAcceptedAudioMime,
+  parseKeytermsSafe,
+  readJsonBodySafe,
+  sanitizeFilename,
+} from "@/lib/security";
 
 export const maxDuration = 30;
 const MAX_AUDIO_BYTES = 3_500_000;
 
 export async function POST(req: NextRequest) {
-  const rl = checkRateLimit(req, "marginalia", 30, 60_000);
+  const rl = await checkRateLimit(req, "marginalia", 30, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 
@@ -36,12 +41,25 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const audioFile = form.get("audio") as File | null;
+      const rawAudio = form.get("audio");
+      if (rawAudio && !(rawAudio instanceof File)) {
+        return NextResponse.json(
+          { error: "Form field 'audio' must be a valid audio file." },
+          { status: 400 }
+        );
+      }
+      const audioFile = rawAudio instanceof File ? rawAudio : null;
       language = normalizeLanguageKey(String(form.get("language") || "hi"));
       rawText = String(form.get("text") || "").trim().slice(0, 1500);
       keyterms = parseKeytermsSafe(form.get("keyterms"));
 
       if (audioFile && audioFile.size > 0) {
+        if (!isAcceptedAudioMime(audioFile.type)) {
+          return NextResponse.json(
+            { error: "Unsupported audio format." },
+            { status: 415 }
+          );
+        }
         if (audioFile.size > MAX_AUDIO_BYTES) {
           return NextResponse.json(
             { error: "Voice note exceeds 3.5 MB limit." },
@@ -49,7 +67,7 @@ export async function POST(req: NextRequest) {
           );
         }
         audioBuffer = Buffer.from(await audioFile.arrayBuffer());
-        filename = audioFile.name || "marginalia.webm";
+        filename = sanitizeFilename(audioFile.name, "marginalia.webm");
         mimeType = audioFile.type || "audio/webm";
       }
     } else {
@@ -83,6 +101,9 @@ export async function POST(req: NextRequest) {
       keyterms,
     });
 
+    if (!result.editedText.trim()) {
+      return NextResponse.json({ error: "No speech recognized. Please type your note." }, { status: 422 });
+    }
     return NextResponse.json({
       editedText: result.editedText,
       rawTranscript: result.rawTranscript,

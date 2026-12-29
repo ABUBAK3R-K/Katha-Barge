@@ -172,10 +172,27 @@ export function SpotifyBottomDock({
         setDownloadPopoverOpen(false);
       }
     };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (speedPopoverOpen) {
+        e.preventDefault();
+        setSpeedPopoverOpen(false);
+        speedPopoverRef.current?.querySelector("button")?.focus();
+      }
+      if (downloadPopoverOpen) {
+        e.preventDefault();
+        setDownloadPopoverOpen(false);
+        downloadPopoverRef.current?.querySelector("button")?.focus();
+      }
+    };
     if (speedPopoverOpen || downloadPopoverOpen) {
       window.addEventListener("mousedown", handleOutside);
+      window.addEventListener("keydown", handleKey);
     }
-    return () => window.removeEventListener("mousedown", handleOutside);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleKey);
+    };
   }, [downloadPopoverOpen, speedPopoverOpen]);
 
   const effectiveDuration = Math.max(duration, 0.1);
@@ -221,7 +238,7 @@ export function SpotifyBottomDock({
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                 activeSpeaker === "host_a"
-                  ? "border-[#D98A1F]/55 bg-[#C84B31]/25 text-[#F6B885]"
+                  ? "border-[#D98A1F]/55 bg-[#A73B26]/25 text-[#F6B885]"
                   : "border-[#D98A1F]/30 bg-white/10 text-[#FBF6EE]"
               }`}
             >
@@ -318,7 +335,7 @@ export function SpotifyBottomDock({
               className={`ml-1 flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold shadow-sm transition-all focus-visible:ring-2 focus-visible:ring-[#D98A1F] focus-visible:outline-none ${
                 isInterrupting
                   ? "bg-red-600 text-white ring-2 ring-red-400 animate-pulse"
-                  : "bg-[#C84B31] text-[#FBF6EE] hover:bg-[#b53e25]"
+                  : "bg-[#A73B26] text-[#FBF6EE] hover:bg-[#b53e25]"
               } disabled:opacity-65`}
             >
               {isBargingIn ? (
@@ -379,8 +396,8 @@ export function SpotifyBottomDock({
             onClick={onToggleStyleMode}
             title={
               styleMode === "pure_regional"
-                ? "90%+ Pure Regional mode active — click for Code-Mix"
-                : "Code-Mix mode active — click for 90%+ Pure Regional"
+                ? "Native script mode active — click for Code-Mix"
+                : "Code-Mix mode active — click for Native script"
             }
             className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-[10px] font-semibold transition focus-visible:ring-2 focus-visible:ring-[#D98A1F] focus-visible:outline-none ${
               styleMode === "pure_regional"
@@ -390,7 +407,7 @@ export function SpotifyBottomDock({
           >
             <Sparkles className="h-3 w-3" />
             <span>
-              {styleMode === "pure_regional" ? "90%+ Pure" : "Code-Mix"}
+              {styleMode === "pure_regional" ? "Native" : "Code-Mix"}
             </span>
           </button>
 
@@ -412,7 +429,7 @@ export function SpotifyBottomDock({
 
             {speedPopoverOpen && (
               <div
-                className="fixed bottom-36 left-1/2 z-50 w-72 -translate-x-1/2 rounded-2xl border border-[#D98A1F]/40 bg-[#16213E] p-3.5 text-[#FBF6EE] shadow-2xl sm:absolute sm:bottom-11 sm:left-auto sm:right-0 sm:translate-x-0"
+                className="fixed bottom-48 left-1/2 z-50 w-72 -translate-x-1/2 rounded-2xl border border-[#D98A1F]/40 bg-[#16213E] p-3.5 text-[#FBF6EE] shadow-2xl sm:absolute sm:bottom-11 sm:left-auto sm:right-0 sm:translate-x-0"
                 role="dialog"
                 aria-label="Playback speed controls"
               >
@@ -462,7 +479,7 @@ export function SpotifyBottomDock({
                       onClick={() => onChangeSpeed(spd)}
                       className={`flex-1 rounded-lg py-1 font-mono-telemetry text-[11px] font-semibold transition ${
                         playbackRate === spd
-                          ? "bg-[#C84B31] text-white"
+                          ? "bg-[#A73B26] text-white"
                           : "bg-white/10 text-[#F3E9D8] hover:bg-white/20"
                       }`}
                     >
@@ -531,7 +548,7 @@ export function SpotifyBottomDock({
 
             {downloadPopoverOpen && (
               <div
-                className="fixed bottom-36 right-3 z-50 w-56 rounded-2xl border border-[#D98A1F]/40 bg-[#16213E] p-2 text-[#FBF6EE] shadow-2xl sm:absolute sm:bottom-11 sm:right-0"
+                className="fixed bottom-48 right-3 z-50 w-56 rounded-2xl border border-[#D98A1F]/40 bg-[#16213E] p-2 text-[#FBF6EE] shadow-2xl sm:absolute sm:bottom-11 sm:right-0"
                 role="menu"
                 aria-label="Download debate options"
               >

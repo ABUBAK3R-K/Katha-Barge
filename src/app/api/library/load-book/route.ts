@@ -4,6 +4,7 @@ import { getPresetById } from "@/data/presets";
 import { debateCache } from "@/lib/cache";
 import { splitBookIntoChapters } from "@/lib/chapters";
 import { getLanguageConfig, normalizeLanguageKey } from "@/lib/languages";
+import { LIBRARY_CATALOG } from "@/lib/library";
 import { checkRateLimit } from "@/lib/rateLimit";
 import {
   embedWithGemma,
@@ -17,7 +18,10 @@ import {
   hashShort,
   isAllowedExternalBookUrl,
   parseKeytermsSafe,
+  readBufferWithByteCap,
   readJsonBodySafe,
+  readTextWithByteCap,
+  safeFetchExternalUrl,
 } from "@/lib/security";
 import type {
   BookPreset,
@@ -36,28 +40,11 @@ const MAX_REMOTE_TEXT_BYTES = 2_000_000;
 const MAX_REMOTE_PDF_BYTES = 4_000_000;
 
 async function fetchTextBounded(url: string, timeoutMs = 10000): Promise<string> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  const res = await safeFetchExternalUrl(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const lenHeader = Number(res.headers.get("content-length") || 0);
-  if (Number.isFinite(lenHeader) && lenHeader > MAX_REMOTE_TEXT_BYTES * 2) {
-    // Still read safely up to limit via reader
-  }
-  const reader = res.body?.getReader();
-  if (!reader) return (await res.text()).slice(0, MAX_REMOTE_TEXT_BYTES);
-  const decoder = new TextDecoder();
-  let total = 0;
-  let out = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    out += decoder.decode(value, { stream: true });
-    if (total >= MAX_REMOTE_TEXT_BYTES) {
-      await reader.cancel().catch(() => {});
-      break;
-    }
-  }
-  return out;
+  return readTextWithByteCap(res, MAX_REMOTE_TEXT_BYTES);
 }
 
 async function fetchWikisourceText(url: string): Promise<string> {
@@ -119,11 +106,11 @@ async function fetchArxivAbstract(
 }
 
 export async function POST(req: NextRequest) {
-  const rl = checkRateLimit(req, "load-book", 12, 60_000);
+  const rl = await checkRateLimit(req, "load-book", 12, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Too many book loads. Retry in ${rl.retryAfterSec}s.` },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 
@@ -148,37 +135,75 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const book: LibraryBook = {
-      id: String(rawBook.id || `book-${hashShort(rawBook.title)}`),
-      title: rawBook.title.trim().slice(0, 200),
-      author: String(rawBook.author || "Featured Author").slice(0, 120),
-      coverUrl: typeof rawBook.coverUrl === "string" ? rawBook.coverUrl : null,
-      category: rawBook.category || "Trending & Popular Now",
-      subtags: Array.isArray(rawBook.subtags)
-        ? rawBook.subtags.map(String).slice(0, 8)
-        : [],
-      region: rawBook.region === "indian" ? "indian" : "global",
-      language: String(rawBook.language || "en"),
-      source: rawBook.source || "openlibrary",
-      accessType: rawBook.accessType || "discussion_mode",
-      textUrl:
-        typeof rawBook.textUrl === "string" &&
-        isAllowedExternalBookUrl(rawBook.textUrl)
-          ? rawBook.textUrl
-          : undefined,
-      pdfUrl:
-        typeof rawBook.pdfUrl === "string" &&
-        isAllowedExternalBookUrl(rawBook.pdfUrl)
-          ? rawBook.pdfUrl
-          : undefined,
-      description: String(
-        rawBook.description || `Explore ${rawBook.title} in Katha-Barge Studio.`
-      ).slice(0, 2000),
-      chapters: Array.isArray(rawBook.chapters) ? rawBook.chapters : undefined,
-      keyterms: parseKeytermsSafe(rawBook.keyterms),
-      presetId:
-        typeof rawBook.presetId === "string" ? rawBook.presetId : undefined,
-    };
+    const resolvedId = String(rawBook.id || `book-${hashShort(rawBook.title)}`);
+    const catalogMatch = LIBRARY_CATALOG.find((item) => item.id === resolvedId);
+
+    const sanitizedChapters: BookChapter[] | undefined = Array.isArray(
+      rawBook.chapters
+    )
+      ? rawBook.chapters
+          .filter(
+            (c): c is BookChapter =>
+              Boolean(c) &&
+              typeof c === "object" &&
+              typeof (c as { content?: unknown }).content === "string" &&
+              (c as { content: string }).content.trim().length > 0
+          )
+          .slice(0, 30)
+          .map((c, idx) => ({
+            id: typeof c.id === "string" ? c.id.slice(0, 48) : `ch-${idx + 1}`,
+            title:
+              typeof c.title === "string" && c.title.trim()
+                ? c.title.trim().slice(0, 120)
+                : `Chapter ${idx + 1}`,
+            content: c.content.slice(0, 20_000),
+          }))
+      : undefined;
+
+    const book: LibraryBook = catalogMatch
+      ? {
+          ...catalogMatch,
+          chapters:
+            sanitizedChapters && sanitizedChapters.length > 0
+              ? sanitizedChapters
+              : undefined,
+        }
+      : {
+          id: resolvedId,
+          title: rawBook.title.trim().slice(0, 200),
+          author: String(rawBook.author || "Featured Author").slice(0, 120),
+          coverUrl:
+            typeof rawBook.coverUrl === "string" ? rawBook.coverUrl : null,
+          category: rawBook.category || "Trending & Popular Now",
+          subtags: Array.isArray(rawBook.subtags)
+            ? rawBook.subtags.map(String).slice(0, 8)
+            : [],
+          region: rawBook.region === "indian" ? "indian" : "global",
+          language: String(rawBook.language || "en"),
+          source: rawBook.source || "openlibrary",
+          accessType: rawBook.accessType || "discussion_mode",
+          textUrl:
+            typeof rawBook.textUrl === "string" &&
+            isAllowedExternalBookUrl(rawBook.textUrl)
+              ? rawBook.textUrl
+              : undefined,
+          pdfUrl:
+            typeof rawBook.pdfUrl === "string" &&
+            isAllowedExternalBookUrl(rawBook.pdfUrl)
+              ? rawBook.pdfUrl
+              : undefined,
+          description: String(
+            rawBook.description ||
+              `Explore ${rawBook.title} in Katha-Barge Studio.`
+          ).slice(0, 2000),
+          chapters:
+            sanitizedChapters && sanitizedChapters.length > 0
+              ? sanitizedChapters
+              : undefined,
+          keyterms: parseKeytermsSafe(rawBook.keyterms),
+          presetId:
+            typeof rawBook.presetId === "string" ? rawBook.presetId : undefined,
+        };
 
     const rawIdx = Number(parsedBody.data.chapterIndex ?? 0);
     const chapterIndex = Number.isFinite(rawIdx) ? Math.max(0, Math.floor(rawIdx)) : 0;
@@ -304,18 +329,11 @@ export async function POST(req: NextRequest) {
         hasSarvamApiKey()
       ) {
         try {
-          const pdfRes = await fetch(book.pdfUrl, {
+          const pdfRes = await safeFetchExternalUrl(book.pdfUrl, {
             signal: AbortSignal.timeout(10000),
           });
           if (!pdfRes.ok) throw new Error(`PDF HTTP ${pdfRes.status}`);
-          const contentLen = Number(pdfRes.headers.get("content-length") || 0);
-          if (Number.isFinite(contentLen) && contentLen > MAX_REMOTE_PDF_BYTES * 2) {
-            throw new Error("Remote PDF exceeds safe size cap");
-          }
-          const buf = Buffer.from(await pdfRes.arrayBuffer()).slice(
-            0,
-            MAX_REMOTE_PDF_BYTES
-          );
+          const buf = await readBufferWithByteCap(pdfRes, MAX_REMOTE_PDF_BYTES);
           const vision = await parseDocumentWithVision({
             fileName: `${book.id}.pdf`,
             fileBuffer: buf,
@@ -326,6 +344,7 @@ export async function POST(req: NextRequest) {
           chapters = splitBookIntoChapters(vision.result.markdown, book.title);
           resolvedAccessType = "open_pdf";
         } catch {
+          resolvedAccessType = "discussion_mode";
           const fallbackMd =
             book.source === "arxiv" && book.textUrl
               ? await fetchArxivAbstract(book.textUrl, book)
@@ -343,7 +362,7 @@ export async function POST(req: NextRequest) {
         chapters = [
           { id: "ch-1", title: "Abstract & Core Thesis", content: md },
         ];
-        resolvedAccessType = "open_pdf";
+        resolvedAccessType = "discussion_mode";
       } else if (book.source === "openlibrary" && book.textUrl) {
         const md = await fetchOpenLibraryDetails(book.textUrl, book);
         chapters = [
@@ -372,7 +391,7 @@ export async function POST(req: NextRequest) {
     );
 
     const chunks = chunkMarkdownText(chapterMarkdown, 220);
-    const cacheKey = `${book.id}:ch${safeIdx}:${language}:${styleMode}`;
+    const cacheKey = `${book.id}:ch${safeIdx}:${hashShort(chapterMarkdown)}:${resolvedAccessType}:${language}:${styleMode}`;
     const cachedScript = debateCache.get(cacheKey);
 
     if (cachedScript) {
@@ -395,7 +414,7 @@ export async function POST(req: NextRequest) {
         subtitle: `${activeChapter.title} · ${book.source.toUpperCase()}`,
         badge:
           resolvedAccessType === "full_text"
-            ? "Full Text Grounded"
+            ? "Chapter excerpt"
             : resolvedAccessType === "open_pdf"
               ? "Open PDF / Paper"
               : "Book Club Discussion",
@@ -470,7 +489,7 @@ export async function POST(req: NextRequest) {
       subtitle: `${activeChapter.title} · ${book.source.toUpperCase()}`,
       badge:
         resolvedAccessType === "full_text"
-          ? "Full Text Grounded"
+          ? "Chapter excerpt"
           : resolvedAccessType === "open_pdf"
             ? "Open PDF / Paper"
             : "Book Club Discussion",

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { normalizeLanguageKey } from "@/lib/languages";
 import { checkRateLimit } from "@/lib/rateLimit";
 import {
@@ -6,7 +7,7 @@ import {
   generateDebateWithSarvam105B,
   parseDocumentWithVision,
 } from "@/lib/sarvam";
-import { readJsonBodySafe } from "@/lib/security";
+import { readJsonBodySafe, sanitizeFilename } from "@/lib/security";
 import type { BookPreset, LanguageStyleMode, TelemetryEvent } from "@/lib/types";
 import { chunkMarkdownText } from "@/lib/vector";
 
@@ -14,13 +15,14 @@ export const maxDuration = 60;
 
 const MAX_UPLOAD_BYTES = 4_000_000;
 const MAX_TEXT_CHARS = 20_000;
+const ALLOWED_INGEST_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".md"];
 
 export async function POST(req: NextRequest) {
-  const rl = checkRateLimit(req, "ingest", 8, 60_000);
+  const rl = await checkRateLimit(req, "ingest", 8, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Too many uploads. Retry in ${rl.retryAfterSec}s.` },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 
@@ -46,7 +48,14 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const file = form.get("file") as File | null;
+      const rawFile = form.get("file");
+      if (rawFile && !(rawFile instanceof File)) {
+        return NextResponse.json(
+          { error: "Form field 'file' must be a valid uploaded file." },
+          { status: 400 }
+        );
+      }
+      const file = rawFile instanceof File ? rawFile : null;
       language = normalizeLanguageKey(String(form.get("language") || "hi"));
       styleMode =
         String(form.get("styleMode") || "pure_regional") === "codemix"
@@ -61,13 +70,23 @@ export async function POST(req: NextRequest) {
             { status: 413 }
           );
         }
-        fileName = file.name.slice(0, 120);
+        fileName = sanitizeFilename(file.name, "uploaded-chapter.pdf");
+        const lower = fileName.toLowerCase();
+        if (!ALLOWED_INGEST_EXTS.some((ext) => lower.endsWith(ext))) {
+          return NextResponse.json(
+            {
+              error:
+                "Unsupported file type. Upload a PDF, PNG, JPG, WEBP, MD, or TXT file.",
+            },
+            { status: 415 }
+          );
+        }
         mimeType = file.type || "application/pdf";
-        const lower = file.name.toLowerCase();
         if (lower.endsWith(".txt") || lower.endsWith(".md")) {
           rawText = (await file.text()).slice(0, MAX_TEXT_CHARS);
         } else if (file.size > 0) {
           fileBuffer = Buffer.from(await file.arrayBuffer());
+          rawText = "";
         }
       }
     } else {
@@ -104,6 +123,9 @@ export async function POST(req: NextRequest) {
     });
     telemetry.push(visionRes.telemetry);
 
+    if (!visionRes.result.markdown.trim()) {
+      return NextResponse.json({ error: "No readable text found." }, { status: 422 });
+    }
     const chunks = chunkMarkdownText(visionRes.result.markdown, 240).slice(0, 24);
     const title = fileName.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ");
 
@@ -134,7 +156,8 @@ export async function POST(req: NextRequest) {
     }));
 
     const customPreset: BookPreset = {
-      id: `custom-${Date.now()}`,
+      id: `custom-${createHash("sha256").update(visionRes.result.markdown).digest("hex").slice(0, 24)}`,
+      preview: debateRes.telemetry.status !== "live",
       title,
       author: "Uploaded Excerpt",
       category: "Custom Document",
@@ -169,13 +192,8 @@ export async function POST(req: NextRequest) {
       telemetry,
     });
   } catch (error) {
-    console.error("[/api/ingest] error:", error);
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : "Document ingestion failed",
-      },
-      { status: 500 }
-    );
+    const message = error instanceof Error && error.message.startsWith("OCR ")
+      ? error.message : "Could not read the document. Try a clear single page, TXT or Markdown.";
+    return NextResponse.json({ error: message }, { status: 422 });
   }
 }

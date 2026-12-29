@@ -14,8 +14,10 @@ import {
 } from "@/lib/sarvam";
 import {
   hashShort,
+  isAcceptedAudioMime,
   parseKeytermsSafe,
   readJsonBodySafe,
+  sanitizeFilename,
 } from "@/lib/security";
 import type {
   BargeInResponse,
@@ -24,7 +26,7 @@ import type {
   SupportedLanguageKey,
   TelemetryEvent,
 } from "@/lib/types";
-import { chunkMarkdownText, retrieveTopChunks } from "@/lib/vector";
+import { chunkMarkdownText, retrieveTopChunks, evidenceSpans, localEvidence } from "@/lib/vector";
 
 export const maxDuration = 60;
 
@@ -32,11 +34,11 @@ const MAX_AUDIO_BYTES = 3_500_000;
 const MAX_TRANSCRIPT_CHARS = 1000;
 
 export async function POST(req: NextRequest) {
-  const rl = checkRateLimit(req, "barge-in", 30, 60_000);
+  const rl = await checkRateLimit(req, "barge-in", 30, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 
@@ -66,7 +68,14 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const audioFile = form.get("audio") as File | null;
+      const rawAudio = form.get("audio");
+      if (rawAudio && !(rawAudio instanceof File)) {
+        return NextResponse.json(
+          { error: "Form field 'audio' must be a valid audio file." },
+          { status: 400 }
+        );
+      }
+      const audioFile = rawAudio instanceof File ? rawAudio : null;
       bookId = String(form.get("bookId") || "arthashastra");
       bookTitle = String(form.get("bookTitle") || "");
       chapterSummary = String(form.get("chapterSummary") || "");
@@ -90,6 +99,12 @@ export async function POST(req: NextRequest) {
         .trim()
         .slice(0, MAX_TRANSCRIPT_CHARS);
       if (audioFile && audioFile.size > 0) {
+        if (!isAcceptedAudioMime(audioFile.type)) {
+          return NextResponse.json(
+            { error: "Unsupported audio format." },
+            { status: 415 }
+          );
+        }
         if (audioFile.size > MAX_AUDIO_BYTES) {
           return NextResponse.json(
             { error: "Audio clip exceeds 3.5 MB limit." },
@@ -99,7 +114,7 @@ export async function POST(req: NextRequest) {
         const buf = Buffer.from(await audioFile.arrayBuffer());
         const sttRes = await transcribeWithSaaras({
           audioBuffer: buf,
-          filename: audioFile.name || "barge-in.webm",
+          filename: sanitizeFilename(audioFile.name, "barge-in.webm"),
           mimeType: audioFile.type || "audio/webm",
           language,
           keyterms,
@@ -158,9 +173,8 @@ export async function POST(req: NextRequest) {
     const preset = getPresetById(bookId);
     const resolvedTitle = bookTitle || preset?.title || "Book Chapter";
     const resolvedSummary = chapterSummary || preset?.summary || "";
-    const baseChunks: BookChunk[] = excerptMarkdown
-      ? chunkMarkdownText(excerptMarkdown)
-      : preset?.chunks ?? [];
+    const source = excerptMarkdown || preset?.excerptMarkdown || "";
+    const baseChunks: BookChunk[] = chunkMarkdownText(source).slice(0, 24);
 
     const chunkKey = `${bookId}:${hashShort(
       baseChunks.map((c) => c.content).join("|")
@@ -180,39 +194,16 @@ export async function POST(req: NextRequest) {
       undefined,
       2
     );
-    const groundedContext = initialTopChunks
-      .map((c) => `[${c.section}] ${c.content}`)
-      .join("\n\n");
-
     const needsChunkEmbeds =
       hasSarvamApiKey() &&
       baseChunks.length > 0 &&
       !validCachedVecs &&
       !baseChunks[0]?.embedding;
 
-    // Immediately after transcription, run in parallel:
-    // 1) sarvam-prism (/v2/systemone) comprehension probabilities
-    // 2) sarvam-105b-conversations punchy host comeback grounded in book chunks
-    // 3) embeddinggemma-2 vector grounding / cache warming
-    const [prismRes, replyRes, chunkEmbedRes, queryEmbedRes] = await Promise.all([
-      scoreWithPrism({
-        bookTitle: resolvedTitle,
-        chapterSummary: resolvedSummary,
-        currentTurnText,
-        groundedContext,
-        userTranscript,
-      }),
-      generateBargeInReply({
-        bookTitle: resolvedTitle,
-        language,
-        styleMode,
-        userTranscript,
-        topChunks: initialTopChunks,
-        currentTurnText,
-      }),
+    const [chunkEmbedRes, queryEmbedRes] = await Promise.all([
       needsChunkEmbeds
         ? embedWithGemma({
-            inputs: baseChunks.slice(0, 24).map((c) => c.content),
+            inputs: baseChunks.map((c) => c.content),
             mode: "document",
             title: resolvedTitle,
           })
@@ -225,11 +216,7 @@ export async function POST(req: NextRequest) {
         : Promise.resolve(null),
     ]);
 
-    telemetry.push(prismRes.telemetry);
-    telemetry.push(replyRes.telemetry);
-    if (replyRes.result.purityTelemetry) {
-      telemetry.push(replyRes.result.purityTelemetry);
-    }
+
 
     let finalTopChunks = initialTopChunks;
     if (chunkEmbedRes) {
@@ -253,39 +240,73 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const prismRouting = determinePrismDirective(prismRes.result);
-    const citationChunk = finalTopChunks[0];
+    const local = localEvidence(source, initialTopChunks, userTranscript);
+    const spans = local ? [local] : evidenceSpans(source, finalTopChunks, userTranscript);
+    const passages = spans.map(span => span.quote);
+    const prismRes = passages.length ? await scoreWithPrism({
+      bookTitle: resolvedTitle, chapterSummary: resolvedSummary,
+      currentTurnText, groundedContext: passages.join("\n"), userTranscript,
+    }) : null;
+    if (prismRes) telemetry.push(prismRes.telemetry);
+    const unrelated = prismRes?.telemetry.status === "live" && !prismRes.result;
+    const replyRes = !unrelated && passages.length && hasSarvamApiKey()
+      ? await generateBargeInReply({
+          bookTitle: resolvedTitle, language, styleMode, userTranscript, passages,
+          prismScores: prismRes?.result ?? undefined, currentTurnText,
+        }).catch(() => null)
+      : null;
+    if (replyRes) {
+      telemetry.push(replyRes.telemetry);
+      if (replyRes.result.purityTelemetry) telemetry.push(replyRes.result.purityTelemetry);
+    }
+    const live = replyRes?.telemetry.status === "live" ? replyRes.result : null;
+    const citation = live ? spans[live.evidenceIndex ?? -1] : replyRes || unrelated ? undefined : local;
+    const scores = live && citation ? prismRes?.result ?? null : null;
+    const hostReply = live?.hostReply ?? (citation
+      ? "Live reply unavailable. Compare your idea with this matching passage."
+      : "No supporting passage found. Try a specific term from the excerpt.");
+    const hostSpeaker = live?.hostSpeaker ?? "host_b";
 
     let audioBase64: string | undefined;
     let audioMimeType: string | undefined;
 
-    if (synthesizeAudio && replyRes.result.hostReply) {
-      const ttsRes = await synthesizeSpeechWithBulbul({
-        text: replyRes.result.hostReply,
-        language,
-        speaker: replyRes.result.hostSpeaker,
-      });
-      telemetry.push(ttsRes.telemetry);
-      if (ttsRes.result.audioBase64) {
-        audioBase64 = ttsRes.result.audioBase64;
-        audioMimeType = ttsRes.result.mimeType;
+    if (synthesizeAudio && live) {
+      try {
+        const ttsRes = await synthesizeSpeechWithBulbul({
+          text: hostReply,
+          language,
+          speaker: hostSpeaker,
+        });
+        telemetry.push(ttsRes.telemetry);
+        if (ttsRes.result.audioBase64) {
+          audioBase64 = ttsRes.result.audioBase64;
+          audioMimeType = ttsRes.result.mimeType;
+        }
+      } catch (ttsErr) {
+        telemetry.push({
+          id: `tts-fallback-${Date.now()}`,
+          product: "bulbul:v4-flash",
+          endpoint: "/text-to-speech",
+          latency_ms: 0,
+          status: "fallback",
+          detail:
+            ttsErr instanceof Error
+              ? `TTS skipped (${ttsErr.message.slice(0, 80)})`
+              : "TTS unavailable — browser voice fallback",
+          timestamp: new Date().toISOString(),
+        });
       }
     }
 
     const responseBody: BargeInResponse = {
       userTranscript,
-      prismScores: prismRes.result,
-      prismLatencyMs: prismRes.telemetry.latency_ms,
-      routingDirective: prismRouting.directive,
-      hostSpeaker: replyRes.result.hostSpeaker,
-      hostSpeakerName: replyRes.result.hostSpeakerName,
-      hostReply: replyRes.result.hostReply,
-      citation: citationChunk
-        ? {
-            section: citationChunk.section,
-            quote: citationChunk.content.slice(0, 200) + "...",
-          }
-        : replyRes.result.citation,
+      prismScores: scores,
+      prismLatencyMs: scores && prismRes ? prismRes.telemetry.latency_ms : null,
+      routingDirective: scores ? determinePrismDirective(scores).directive : null,
+      responseMode: live ? "live" : citation ? "preview" : "unsupported",
+      hostSpeaker,
+      hostSpeakerName: live?.hostSpeakerName ?? "Source check",
+      hostReply, citation,
       audioBase64,
       audioMimeType,
       telemetry,

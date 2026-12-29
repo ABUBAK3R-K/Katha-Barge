@@ -35,6 +35,10 @@ export function encodePcm16MonoWav(
   samples: Float32Array,
   sampleRate: number
 ): Blob {
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
+    throw new Error("Invalid audio sample rate.");
+  }
+  const safeRate = Math.round(sampleRate);
   const dataLength = samples.length * 2;
   const buffer = new ArrayBuffer(44 + dataLength);
   const view = new DataView(buffer);
@@ -46,8 +50,8 @@ export function encodePcm16MonoWav(
   view.setUint32(16, 16, true); // PCM chunk size
   view.setUint16(20, 1, true); // PCM format
   view.setUint16(22, 1, true); // Mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // Byte rate
+  view.setUint32(24, safeRate, true);
+  view.setUint32(28, safeRate * 2, true); // Byte rate
   view.setUint16(32, 2, true); // Block align
   view.setUint16(34, 16, true); // Bits per sample
   writeAscii(view, 36, "data");

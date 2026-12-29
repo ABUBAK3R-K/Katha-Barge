@@ -67,6 +67,11 @@ export function ArtisanBookCover({
           src={coverUrl}
           alt={title}
           loading="lazy"
+          onLoad={(e) => {
+            if (e.currentTarget.naturalWidth <= 1) {
+              setImgFailed(true);
+            }
+          }}
           onError={() => setImgFailed(true)}
           className="h-full w-full object-cover"
         />
@@ -127,7 +132,7 @@ export function ArtisanBookCover({
               />
               <path d="M5 12H17" stroke="#D98A1F" strokeOpacity="0.6" strokeWidth="1" />
             </svg>
-            <span className="font-mono-telemetry text-[8px] uppercase tracking-[0.2em] text-[#D98A1F]/90">
+            <span className="font-mono-telemetry text-[8px] uppercase tracking-[0.2em] text-[#FBE6C2]">
               {region === "indian"
                 ? "BHARAT ARCHIVE"
                 : category?.split(" ")[0] || "FOLIO"}

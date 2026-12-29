@@ -14,22 +14,35 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return denom === 0 ? 0 : dot / denom;
 }
 
-function lexicalScore(query: string, text: string): number {
-  const tokenize = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}\s]/gu, " ")
-      .split(/\s+/)
-      .filter((w) => w.length > 2);
+const common = new Set("the and are you your with have from how who what why where they when that this for but can could should would does because only always never about there their were will into than then not any है हैं में क्या और लिए".split(" "));
 
-  const qTokens = new Set(tokenize(query));
-  if (qTokens.size === 0) return 0;
-  const tTokens = tokenize(text);
-  let hits = 0;
-  for (const token of tTokens) {
-    if (qTokens.has(token)) hits++;
-  }
-  return hits / Math.sqrt(qTokens.size * Math.max(tTokens.length, 1));
+function lexicalScore(query: string, text: string): number {
+  const tokens = (s: string) => new Set(
+    (s.normalize().toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [])
+      .filter(w => w.length > 2 && !common.has(w))
+  );
+  const q = tokens(query);
+  const t = tokens(text);
+  const hits = [...q].filter(word => t.has(word)).length;
+  return hits / Math.sqrt(Math.max(1, q.size * t.size));
+}
+
+// Only return literal spans from the reader's source, never model-generated quotes.
+export function evidenceSpans(source: string, chunks: BookChunk[], query: string) {
+  return chunks.flatMap(chunk => {
+    const offset = source.indexOf(chunk.content);
+    if (offset < 0) return [];
+    return [...chunk.content.matchAll(/[^\n.!?।]+(?:[.!?।]+|$|(?=\n))/gu)].flatMap(match => {
+      const quote = match[0].trim();
+      if (quote.length < 12 || quote.length > 900) return [];
+      const start = offset + match.index! + match[0].indexOf(quote);
+      return [{ section: chunk.section, quote, start, end: start + quote.length }];
+    });
+  }).sort((a,b) => lexicalScore(query,b.quote) - lexicalScore(query,a.quote)).slice(0, 24);
+}
+
+export function localEvidence(source: string, chunks: BookChunk[], query: string) {
+  return evidenceSpans(source, chunks, query).find(span => lexicalScore(query, span.quote) >= 0.12);
 }
 
 export function retrieveTopChunks(
@@ -54,47 +67,23 @@ export function retrieveTopChunks(
   });
 
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, topK).map((item) => item.chunk);
+  return scored.filter(item => item.score >= 0.035).slice(0, topK).map(item => item.chunk);
 }
 
 export function chunkMarkdownText(
   markdown: string,
   maxWords = 240
 ): BookChunk[] {
-  const lines = markdown.split(/\r?\n/);
-  const sections: { section: string; lines: string[] }[] = [];
-  let currentSection = "Chapter Excerpt";
-  let buffer: string[] = [];
-
-  for (const line of lines) {
-    const heading = line.match(/^#{1,3}\s+(.+)$/);
-    if (heading) {
-      if (buffer.join(" ").trim()) {
-        sections.push({ section: currentSection, lines: buffer });
-        buffer = [];
-      }
-      currentSection = heading[1].trim();
-    } else {
-      buffer.push(line);
-    }
-  }
-  if (buffer.join(" ").trim()) {
-    sections.push({ section: currentSection, lines: buffer });
-  }
-
   const chunks: BookChunk[] = [];
-  let chunkIdx = 1;
-  for (const sec of sections) {
-    const words = sec.lines.join(" ").trim().split(/\s+/);
+  let section = "Chapter Excerpt";
+  for (const part of markdown.split(/(?=^#{1,3}\s+)/m)) {
+    const heading = part.match(/^#{1,3}[ \t]+(.+)/);
+    if (heading) section = heading[1].trim();
+    const body = part.slice(heading?.[0].length ?? 0);
+    const words = [...body.matchAll(/\S+/g)];
     for (let i = 0; i < words.length; i += maxWords) {
-      const slice = words.slice(i, i + maxWords).join(" ");
-      if (slice.trim()) {
-        chunks.push({
-          id: `chunk-${chunkIdx++}`,
-          section: sec.section,
-          content: slice,
-        });
-      }
+      const content = body.slice(words[i].index, words[i + maxWords]?.index).trim();
+      chunks.push({ id: "chunk-" + (chunks.length + 1), section, content });
     }
   }
   return chunks;

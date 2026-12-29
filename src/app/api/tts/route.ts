@@ -10,11 +10,11 @@ import type { HostId } from "@/lib/types";
 export const maxDuration = 30;
 
 export async function POST(req: NextRequest) {
-  const rl = checkRateLimit(req, "tts", 60, 60_000);
+  const rl = await checkRateLimit(req, "tts", 60, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
-      { status: 429 }
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 

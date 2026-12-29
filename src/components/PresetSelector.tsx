@@ -7,7 +7,7 @@ import type { BookPreset } from "@/lib/types";
 interface PresetSelectorProps {
   presets: BookPreset[];
   activeBookId: string;
-  bossFightProgress: number; // 0..100
+  bossFightProgress: number | null; // 0..100
   onSelectPreset: (preset: BookPreset) => void;
   onUploadFile: (file: File) => Promise<void>;
   onTriggerBossFight: () => void;
@@ -26,7 +26,7 @@ export function PresetSelector({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
-  const unlocked = bossFightProgress >= 75;
+  const unlocked = bossFightProgress !== null && bossFightProgress >= 75;
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -39,7 +39,7 @@ export function PresetSelector({
       <div>
         <div className="mb-2.5 flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#62564B]">
-            <BookOpen className="h-3.5 w-3.5 text-[#C84B31]" />
+            <BookOpen className="h-3.5 w-3.5 text-[#99351F]" />
             Curated Library
           </span>
           <span className="font-mono-telemetry rounded-full border border-[#D98A1F]/30 bg-[#F3E9D8] px-2 py-0.5 text-[10px] text-[#62564B]">
@@ -65,7 +65,7 @@ export function PresetSelector({
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                       active
-                        ? "bg-[#C84B31]/15 text-[#C84B31]"
+                        ? "bg-[#C84B31]/15 text-[#99351F]"
                         : "bg-[#F3E9D8] text-[#62564B]"
                     }`}
                   >
@@ -129,20 +129,25 @@ export function PresetSelector({
             type="file"
             accept=".txt,.md,.pdf,.png,.jpg,.jpeg"
             className="hidden"
-            onChange={(e) => void handleFiles(e.target.files)}
+            onChange={(e) => {
+              const files = e.target.files;
+              void handleFiles(files).finally(() => {
+                if (fileInputRef.current) fileInputRef.current.value = "";
+              });
+            }}
           />
           {isIngesting ? (
             <>
-              <Loader2 className="mb-1.5 h-5 w-5 animate-spin text-[#C84B31]" />
+              <Loader2 className="mb-1.5 h-5 w-5 animate-spin text-[#99351F]" />
               <p className="text-xs font-medium text-[#16213E]">
                 Parsing & generating debate…
               </p>
             </>
           ) : (
             <>
-              <FileUp className="mb-1.5 h-5 w-5 text-[#C84B31]" />
+              <FileUp className="mb-1.5 h-5 w-5 text-[#99351F]" />
               <p className="text-xs font-medium text-[#16213E]">
-                Drop `.md`/`.txt` or scanned page
+                Drop .md/.txt or scanned page
               </p>
               <p className="mt-0.5 text-[10px] text-[#62564B]">
                 Document AI OCR + 105B Script
@@ -158,13 +163,13 @@ export function PresetSelector({
           <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#16213E]">
             <Flame
               className={`h-3.5 w-3.5 ${
-                unlocked ? "text-[#1B6B63]" : "text-[#C84B31]"
+                unlocked ? "text-[#1B6B63]" : "text-[#99351F]"
               }`}
             />
             Memory Boss Fight
           </span>
           <span className="font-mono-telemetry text-xs font-semibold text-[#16213E]">
-            {Math.round(bossFightProgress)}%
+            {bossFightProgress === null ? "Unscored" : Math.round(bossFightProgress) + "%"}
           </span>
         </div>
 
@@ -173,13 +178,13 @@ export function PresetSelector({
             className={`h-full rounded-full transition-all duration-500 ${
               unlocked ? "bg-[#1B6B63]" : "bg-[#C84B31]"
             }`}
-            style={{ width: `${Math.min(100, Math.max(4, bossFightProgress))}%` }}
+            style={{ width: `${Math.min(100, Math.max(0, bossFightProgress ?? 0))}%` }}
           />
         </div>
 
         <p className="mt-2 text-[11px] leading-relaxed text-[#62564B]">
           {unlocked
-            ? "75%+ retention verified! Ready for 3 rapid-fire counter-arguments."
+            ? "Prism readiness above threshold. Ready for 3 rapid-fire counter-arguments."
             : "Unlocks automatically at 75% Prism readiness. Barge in to prove synthesis."}
         </p>
 
@@ -189,7 +194,7 @@ export function PresetSelector({
           className={`mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
             unlocked
               ? "bg-[#1B6B63] text-[#FBF6EE] hover:bg-[#14534D]"
-              : "border border-[#E5D8C5] bg-white text-[#16213E] hover:border-[#C84B31] hover:text-[#C84B31]"
+              : "border border-[#E5D8C5] bg-white text-[#16213E] hover:border-[#C84B31] hover:text-[#99351F]"
           }`}
         >
           {unlocked ? (

@@ -16,7 +16,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export type TourTargetView = "library" | "studio";
 
@@ -50,12 +50,12 @@ const TOUR_STEPS: TourStep[] = [
     id: "search",
     targetView: "library",
     moduleTag: "Library · 5-Source Federated Search & Filters",
-    title: "2. Search 100,000+ Books, Folk Tales & AI Papers",
+    title: "2. Search Books, Folk Tales & AI Papers",
     summary:
       "Type any book title, author, or topic in the Search bar and click 'Search 5 Sources'. Katha-Barge queries your local 236-book catalog plus Gutendex, Open Library, arXiv, and DOAB in parallel.",
     howToUse: [
       "Filter by Region (All / Indian / Global) or tap any of the 8 genre pills (e.g., Indian Classics, AI & ML, Self-Care).",
-      "Badges on every cover tell you how the book loads: Full Text, Open PDF, or Book Club Discussion.",
+      "Badges on every cover tell you how the book loads: study guide, text available, PDF listing or discussion. Studio shows which excerpt was loaded.",
     ],
     icon: Search,
   },
@@ -68,7 +68,7 @@ const TOUR_STEPS: TourStep[] = [
       "Tap 'Listen & Debate' on any book card to extract chapters and launch a 2-host debate automatically—or drop your own PDF, photo of a regional textbook page, or Markdown notes.",
     howToUse: [
       "Full-text public domain books split into selectable chapters automatically.",
-      "Uploaded scans are parsed via Sarvam Document AI (sarvam-vision-v1) and embedded with embeddinggemma-2 for exact page citations.",
+      "Readable scans use Sarvam Document AI. Open a matching passage to inspect the extracted text.",
     ],
     icon: FileUp,
   },
@@ -76,12 +76,12 @@ const TOUR_STEPS: TourStep[] = [
     id: "languages",
     targetView: "studio",
     moduleTag: "Studio · 10 Indian Languages + EN-IN",
-    title: "4. 1-Click Language Flip & 90%+ Pure Regional Mode",
+    title: "4. 1-Click Language Flip & Native Script Mode",
     summary:
       "Right above the debate transcript, tap any pill (Hindi, Kannada, Tamil, Telugu, Bengali, Marathi, Odia, Gujarati, Malayalam, Punjabi, or Indian English) to translate and speak the debate natively.",
     howToUse: [
-      "By default, '90%+ Pure' mode ensures hosts speak warm everyday regional words with <10% English terms (enforced by our Mayura Purity Guard).",
-      "Prefer Hinglish/Kanglish/Tanglish? Toggle '90%+ Pure / Code-Mix' anytime on the bottom dock.",
+      "Native script mode aims for everyday regional speech. Names and technical terms may retain their original spelling.",
+      "Prefer Hinglish/Kanglish/Tanglish? Toggle 'Native / Code-Mix' anytime on the bottom dock.",
     ],
     icon: Globe2,
   },
@@ -105,7 +105,7 @@ const TOUR_STEPS: TourStep[] = [
     moduleTag: "Right Rail · Prism HUD, Boss Fight & Dictate",
     title: "6. Live Comprehension Radar, Boss Fight & Marginalia",
     summary:
-      "Every time you barge in, Sarvam Prism scores Surface Recall, Deep Synthesis, Core Misconception, and Boss Fight Readiness in milliseconds.",
+      "Open Explain It Back for a recall question. Relevant live replies can also show Prism estimates.",
     howToUse: [
       "Reach 75% readiness (or click 'Practice Boss Challenge') to face 3 rapid-fire adversarial questions.",
       "Use Voice Marginalia (or press N) to record spoken thoughts—Sarvam Dictate removes filler words and lets you export clean Markdown (.MD) notes.",
@@ -141,6 +141,7 @@ export function GuidedTourModal({
   onNavigateView,
 }: GuidedTourModalProps) {
   const [stepIndex, setStepIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -157,17 +158,52 @@ export function GuidedTourModal({
 
   useEffect(() => {
     if (!open) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const focusTimer = window.setTimeout(() => {
+      const target = dialogRef.current?.querySelector<HTMLElement>(
+        'button[aria-label="Close guided tour"]'
+      );
+      target?.focus();
+    }, 0);
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
       if (e.key === "ArrowRight") {
+        e.preventDefault();
         setStepIndex((i) => Math.min(TOUR_STEPS.length - 1, i + 1));
       }
       if (e.key === "ArrowLeft") {
+        e.preventDefault();
         setStepIndex((i) => Math.max(0, i - 1));
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKey);
+      prevFocus?.focus?.();
+    };
   }, [onClose, open]);
 
   if (!open) return null;
@@ -184,7 +220,10 @@ export function GuidedTourModal({
       aria-modal="true"
       aria-labelledby="guided-tour-title"
     >
-      <div className="animate-modal-pop w-full max-w-xl rounded-3xl border border-[#D98A1F]/40 bg-[#FBF6EE] p-5 shadow-2xl sm:p-6">
+      <div
+        ref={dialogRef}
+        className="animate-modal-pop w-full max-w-xl rounded-3xl border border-[#D98A1F]/40 bg-[#FBF6EE] p-5 shadow-2xl sm:p-6"
+      >
         {/* Top Row: Progress & Close */}
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">

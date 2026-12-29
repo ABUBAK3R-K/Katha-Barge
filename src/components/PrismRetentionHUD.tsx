@@ -4,7 +4,7 @@ import { Activity, AlertTriangle, CheckCircle2, Zap } from "lucide-react";
 import type { PrismRoutingDirective, PrismScores } from "@/lib/types";
 
 interface PrismRetentionHUDProps {
-  scores: PrismScores;
+  scores: PrismScores | null;
   latencyMs: number | null;
   directive: PrismRoutingDirective | null;
   flashKey: number;
@@ -23,7 +23,7 @@ const DIRECTIVE_LABELS: Record<
     tone: "bg-[#1B6B63]/15 text-[#1B6B63] border-[#1B6B63]/40",
   },
   unlock_boss_fight: {
-    title: "Mastery Verified · Boss Fight Ready",
+    title: "Challenge available · Boss Fight Ready",
     tone: "bg-[#1B6B63] text-[#FBF6EE] border-[#1B6B63]",
   },
   probe_deeper: {
@@ -38,6 +38,12 @@ export function PrismRetentionHUD({
   directive,
   flashKey,
 }: PrismRetentionHUDProps) {
+  if (!scores) return (
+    <section className="rounded-2xl border border-[#E5D8C5] bg-[#FFFDF9] p-4 text-xs text-[#62564B]">
+      <h3 className="mb-1 font-bold text-[#16213E]">Your understanding</h3>
+      No grade yet. Live Prism estimates appear only for supported, relevant responses.
+    </section>
+  );
   const misconceptionAlert = scores.core_misconception > 0.65;
   const synthesisHigh = scores.deep_synthesis > 0.7;
 
@@ -75,9 +81,8 @@ export function PrismRetentionHUD({
 
   return (
     <section
-      key={flashKey}
       className={`rounded-2xl border bg-[#FFFDF9]/95 p-4 shadow-[0_1px_2px_rgba(22,33,62,0.04)] transition-all ${
-        flashKey > 0 ? "animate-prism-flash" : ""
+        flashKey > 0 ? "ring-2 ring-[#1B6B63]/35" : ""
       } ${
         misconceptionAlert
           ? "border-[#D98A1F] bg-[#FDF6E9]"
@@ -88,7 +93,7 @@ export function PrismRetentionHUD({
         <div>
           <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#16213E]">
             <Activity className="h-3.5 w-3.5 text-[#1B6B63]" />
-            Prism Retention HUD
+            Prism · AI estimates
           </span>
           <p className="text-[10px] text-[#62564B]">
             sarvam-prism · /v2/systemone
@@ -97,7 +102,7 @@ export function PrismRetentionHUD({
 
         <span className="font-mono-telemetry inline-flex items-center gap-1 rounded-full border border-[#1B6B63]/30 bg-[#1B6B63]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#1B6B63]">
           <Zap className="h-3 w-3" />
-          {latencyMs !== null ? `${latencyMs} ms` : "~44 ms"}
+          {latencyMs !== null ? `${latencyMs} ms` : "—"}
         </span>
       </div>
 

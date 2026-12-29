@@ -16,11 +16,11 @@ const ACCESS_BADGE: Record<
   { label: string; cls: string }
 > = {
   full_text: {
-    label: "Full Text",
+    label: "Text available",
     cls: "bg-[#1B6B63]/90 text-[#FBF6EE] border-[#D98A1F]/30",
   },
   open_pdf: {
-    label: "Open PDF",
+    label: "PDF listed",
     cls: "bg-[#16213E]/90 text-[#FBF6EE] border-[#D98A1F]/30",
   },
   discussion_mode: {
@@ -35,7 +35,7 @@ export function BookCard({
   isLoading,
   onSelect,
 }: BookCardProps) {
-  const badge = ACCESS_BADGE[book.accessType] || ACCESS_BADGE.discussion_mode;
+  const badge = book.presetId ? { ...ACCESS_BADGE.full_text, label: "Study guide" } : ACCESS_BADGE[book.accessType] || ACCESS_BADGE.discussion_mode;
 
   return (
     <button
@@ -100,7 +100,7 @@ export function BookCard({
           <span
             className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
               book.region === "indian"
-                ? "bg-[#C84B31]/12 text-[#C84B31]"
+                ? "bg-[#C84B31]/12 text-[#99351F]"
                 : "bg-[#F3E9D8] text-[#16213E]"
             }`}
           >

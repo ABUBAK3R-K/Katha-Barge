@@ -11,8 +11,9 @@ function slugifyFilename(value: string): string {
   );
 }
 
-function base64ToArrayBuffer(base64: string): ArrayBuffer {
-  const binary = window.atob(base64);
+function base64ToArrayBuffer(rawBase64: string): ArrayBuffer {
+  const cleaned = rawBase64.replace(/^data:[^;]+;base64,/i, "").trim();
+  const binary = window.atob(cleaned);
   const len = binary.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
@@ -37,6 +38,7 @@ export async function exportDebateAudioWav(params: {
   bookTitle: string;
   language: SupportedLanguageKey;
   turns: DebateTurn[];
+  signal?: AbortSignal;
   fetchTurnAudio: (
     bookId: string,
     turnIndex: number,
@@ -48,8 +50,15 @@ export async function exportDebateAudioWav(params: {
   }>;
   onProgress?: (current: number, total: number) => void;
 }): Promise<{ downloadedTurns: number }> {
-  const { bookId, bookTitle, language, turns, fetchTurnAudio, onProgress } =
-    params;
+  const {
+    bookId,
+    bookTitle,
+    language,
+    turns,
+    signal,
+    fetchTurnAudio,
+    onProgress,
+  } = params;
 
   if (turns.length === 0) {
     throw new Error("No debate turns available to download.");
@@ -64,38 +73,62 @@ export async function exportDebateAudioWav(params: {
     throw new Error("Web Audio API is unavailable in this browser.");
   }
 
+  // Fetch all clips BEFORE opening hardware AudioContext slots
+  const fetchedBase64Clips: string[] = [];
+  for (let i = 0; i < turns.length; i++) {
+    if (signal?.aborted) {
+      throw new DOMException("Download aborted", "AbortError");
+    }
+    onProgress?.(i + 1, turns.length);
+    const audioRes = await fetchTurnAudio(bookId, i, turns[i], language);
+    if (audioRes.audioBase64) {
+      fetchedBase64Clips.push(audioRes.audioBase64);
+    }
+  }
+
+  if (signal?.aborted) {
+    throw new DOMException("Download aborted", "AbortError");
+  }
+
+  if (fetchedBase64Clips.length === 0) {
+    throw new Error(
+      "No synthesized audio clips were available to bundle for this debate."
+    );
+  }
+
   const targetRate = 24000;
   const pauseSamples = Math.round(targetRate * 0.35);
   const renderedSegments: Float32Array[] = [];
 
   const ctx = new AudioCtx();
   try {
-    for (let i = 0; i < turns.length; i++) {
-      onProgress?.(i + 1, turns.length);
-      const audioRes = await fetchTurnAudio(bookId, i, turns[i], language);
-      if (!audioRes.audioBase64) continue;
+    for (const clipBase64 of fetchedBase64Clips) {
+      if (signal?.aborted) {
+        throw new DOMException("Download aborted", "AbortError");
+      }
+      try {
+        const buffer = base64ToArrayBuffer(clipBase64);
+        const decoded = await ctx.decodeAudioData(buffer.slice(0));
 
-      const buffer = base64ToArrayBuffer(audioRes.audioBase64);
-      const decoded = await ctx.decodeAudioData(buffer.slice(0));
-
-      const frameCount = Math.max(1, Math.ceil(decoded.duration * targetRate));
-      const offline = new OfflineAudioContext(1, frameCount, targetRate);
-      const src = offline.createBufferSource();
-      src.buffer = decoded;
-      src.connect(offline.destination);
-      src.start(0);
-      const monoRendered = await offline.startRendering();
-      renderedSegments.push(monoRendered.getChannelData(0));
+        const frameCount = Math.max(1, Math.ceil(decoded.duration * targetRate));
+        const offline = new OfflineAudioContext(1, frameCount, targetRate);
+        const src = offline.createBufferSource();
+        src.buffer = decoded;
+        src.connect(offline.destination);
+        src.start(0);
+        const monoRendered = await offline.startRendering();
+        renderedSegments.push(monoRendered.getChannelData(0));
+      } catch {
+        // Skip single malformed/corrupted clip cleanly rather than aborting entire export
+      }
     }
   } finally {
-    try {
-      await ctx.close();
-    } catch {}
+    await ctx.close().catch(() => {});
   }
 
   if (renderedSegments.length === 0) {
     throw new Error(
-      "No synthesized audio clips were available to bundle for this debate."
+      "Audio clips could not be decoded cleanly for WAV export."
     );
   }
 

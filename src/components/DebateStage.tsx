@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  BookMarked,
   Download,
   FileAudio,
   FileText,
@@ -13,6 +12,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { SourcePassage } from "./SourcePassage";
 import { getLanguageConfig } from "@/lib/languages";
 import type {
   BargeInResponse,
@@ -23,6 +23,9 @@ import type {
 import type { BookAccessType, BookChapter } from "@/types/book";
 
 interface DebateStageProps {
+  source: string;
+  sourceLabel: string;
+  preview: boolean;
   bookTitle: string;
   bookSubtitle: string;
   accessType?: BookAccessType;
@@ -69,6 +72,7 @@ function WaveformBars({ active, accent }: { active: boolean; accent: string }) {
 }
 
 export function DebateStage({
+  source, sourceLabel, preview,
   bookTitle,
   bookSubtitle,
   accessType = "full_text",
@@ -110,8 +114,19 @@ export function DebateStage({
         setDownloadMenuOpen(false);
       }
     };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setDownloadMenuOpen(false);
+        downloadMenuRef.current?.querySelector("button")?.focus();
+      }
+    };
     window.addEventListener("mousedown", handleOutside);
-    return () => window.removeEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleKey);
+    };
   }, [downloadMenuOpen]);
 
   useEffect(() => {
@@ -150,7 +165,7 @@ export function DebateStage({
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#C84B31]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#C84B31]">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#C84B31]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#99351F]">
                 <Radio className="h-3 w-3" />
                 {styleMode === "pure_regional" && language !== "en"
                   ? `${langConfig.pureLabel} · ${langConfig.restCode}`
@@ -170,11 +185,7 @@ export function DebateStage({
                       : "border-[#D98A1F]/40 bg-[#D98A1F]/15 text-[#9E471B]"
                 }`}
               >
-                {accessType === "full_text"
-                  ? "Full Text Grounded"
-                  : accessType === "open_pdf"
-                    ? "Open PDF / Paper"
-                    : "Book Club Discussion"}
+                {sourceLabel}
               </span>
               {isInterrupting && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#C84B31] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white animate-pulse">
@@ -186,6 +197,7 @@ export function DebateStage({
               {bookTitle}
             </h2>
             <p className="text-xs text-[#62564B]">{bookSubtitle}</p>
+            {preview && <p role="status" className="mt-1 text-xs font-bold text-[#86421C]">Preview · Original script or excerpt. Live generation unavailable.</p>}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -194,7 +206,7 @@ export function DebateStage({
                 value={activeChapterIndex}
                 onChange={(e) => onSelectChapter(Number(e.target.value))}
                 aria-label="Select book chapter"
-                className="rounded-xl border border-[#E5D8C5] bg-[#FBF6EE] px-2.5 py-1.5 text-xs font-medium text-[#16213E] focus:border-[#D98A1F] focus:outline-none"
+                className="rounded-xl border border-[#E5D8C5] bg-[#FBF6EE] px-2.5 py-1.5 text-xs font-medium text-[#16213E] focus:border-[#D98A1F] focus-visible:ring-2 focus-visible:ring-[#D98A1F]/40 focus:outline-none"
               >
                 {chapters.map((ch, idx) => (
                   <option key={ch.id} value={idx}>
@@ -207,7 +219,7 @@ export function DebateStage({
               <button
                 type="button"
                 onClick={onRequestUpload}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#C84B31]/40 bg-[#FBF6EE] px-2.5 py-1.5 text-[11px] font-semibold text-[#C84B31] transition hover:bg-[#C84B31] hover:text-white"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#C84B31]/40 bg-[#FBF6EE] px-2.5 py-1.5 text-[11px] font-semibold text-[#99351F] transition hover:bg-[#C84B31] hover:text-white"
               >
                 <FileUp className="h-3 w-3" />
                 Upload PDF for Citations
@@ -224,7 +236,7 @@ export function DebateStage({
                 >
                   {isDownloadingAudio ? (
                     <>
-                      <Loader2 className="h-3 w-3 animate-spin text-[#C84B31]" />
+                      <Loader2 className="h-3 w-3 animate-spin text-[#99351F]" />
                       <span className="font-mono-telemetry">
                         {downloadProgress
                           ? `${downloadProgress.current}/${downloadProgress.total}`
@@ -233,7 +245,7 @@ export function DebateStage({
                     </>
                   ) : (
                     <>
-                      <Download className="h-3 w-3 text-[#C84B31]" />
+                      <Download className="h-3 w-3 text-[#99351F]" />
                       <span>Download</span>
                     </>
                   )}
@@ -255,7 +267,7 @@ export function DebateStage({
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold text-[#16213E] hover:bg-[#F3E9D8]"
                       >
-                        <FileAudio className="h-3.5 w-3.5 text-[#C84B31]" />
+                        <FileAudio className="h-3.5 w-3.5 text-[#99351F]" />
                         <span>Full Audio (.wav)</span>
                       </button>
                     )}
@@ -305,7 +317,7 @@ export function DebateStage({
                   <span className="text-sm font-semibold text-[#16213E]">
                     {langConfig.hosts.host_a.name}
                   </span>
-                  <span className="rounded bg-[#C84B31]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#C84B31]">
+                  <span className="rounded bg-[#C84B31]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#99351F]">
                     Advocate
                   </span>
                 </div>
@@ -358,7 +370,7 @@ export function DebateStage({
       {liveHeardTranscript && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C84B31]/40 bg-[#FDF2EC] px-3.5 py-2 text-xs">
           <div className="min-w-0">
-            <span className="font-mono-telemetry mr-2 text-[10px] font-bold uppercase tracking-wider text-[#C84B31]">
+            <span className="font-mono-telemetry mr-2 text-[10px] font-bold uppercase tracking-wider text-[#99351F]">
               Saaras V4 Heard:
             </span>
             <span className="italic text-[#2B2623]">
@@ -371,18 +383,19 @@ export function DebateStage({
         </div>
       )}
 
+      {!lastBargeIn && <SourcePassage source={source} label={sourceLabel} />}
+
       {/* Live Host Barge-In Comeback + Grounded Citation Card */}
       {lastBargeIn && (
         <div className="rounded-2xl border border-[#1B6B63]/40 bg-[#1B6B63]/8 p-3.5 shadow-sm">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-bold text-[#1B6B63]">
               <Volume2 className="h-3.5 w-3.5" />
-              Live Barge-In Reply · {lastBargeIn.hostSpeakerName}
+              {lastBargeIn.responseMode === "live" ? "Live reply" : "Reading preview"} · {lastBargeIn.hostSpeakerName}
             </span>
             <div className="flex items-center gap-1.5">
               <span className="font-mono-telemetry rounded-full border border-[#1B6B63]/30 bg-white px-2 py-0.5 text-[10px] font-semibold text-[#1B6B63]">
-                Prism: {lastBargeIn.prismLatencyMs} ms ·{" "}
-                {lastBargeIn.routingDirective}
+                {lastBargeIn.prismLatencyMs !== null ? "Prism · " + lastBargeIn.prismLatencyMs + " ms" : "Ungraded"}
               </span>
               {!isPlaying && (
                 <button
@@ -404,19 +417,7 @@ export function DebateStage({
             {lastBargeIn.hostReply}
           </p>
 
-          {lastBargeIn.citation && (
-            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#E5D8C5] bg-[#FFFDF9] p-2.5 text-xs">
-              <BookMarked className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C84B31]" />
-              <div>
-                <span className="font-semibold text-[#16213E]">
-                  Citation · {lastBargeIn.citation.section}:
-                </span>{" "}
-                <span className="text-[#62564B]">
-                  {lastBargeIn.citation.quote}
-                </span>
-              </div>
-            </div>
-          )}
+          <SourcePassage key={lastBargeIn.userTranscript} source={source} label={sourceLabel} citation={lastBargeIn.citation} />
         </div>
       )}
 
@@ -459,7 +460,7 @@ export function DebateStage({
                   <div className="flex items-center gap-2">
                     <span
                       className={`text-xs font-bold ${
-                        isHostA ? "text-[#C84B31]" : "text-[#16213E]"
+                        isHostA ? "text-[#99351F]" : "text-[#16213E]"
                       }`}
                     >
                       {turn.speakerName}
@@ -499,7 +500,7 @@ export function DebateStage({
                 <button
                   type="button"
                   onClick={() => setShowAllKeyterms((v) => !v)}
-                  className="font-mono-telemetry text-[10px] font-semibold text-[#C84B31] hover:underline"
+                  className="font-mono-telemetry text-[10px] font-semibold text-[#99351F] hover:underline"
                 >
                   {showAllKeyterms
                     ? "Show fewer"

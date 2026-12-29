@@ -90,7 +90,7 @@ function CarouselShelf({
               type="button"
               onClick={() => scrollRow(-1)}
               aria-label={`Scroll ${shelf.category} left`}
-              className="hidden h-8 w-8 items-center justify-center rounded-full border border-[#D98A1F]/40 bg-[#FFFDF9] text-[#16213E] transition hover:border-[#C84B31] hover:text-[#C84B31] sm:flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-full border border-[#D98A1F]/40 bg-[#FFFDF9] text-[#16213E] transition hover:border-[#C84B31] hover:text-[#99351F] sm:flex"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -98,14 +98,14 @@ function CarouselShelf({
               type="button"
               onClick={() => scrollRow(1)}
               aria-label={`Scroll ${shelf.category} right`}
-              className="hidden h-8 w-8 items-center justify-center rounded-full border border-[#D98A1F]/40 bg-[#FFFDF9] text-[#16213E] transition hover:border-[#C84B31] hover:text-[#C84B31] sm:flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-full border border-[#D98A1F]/40 bg-[#FFFDF9] text-[#16213E] transition hover:border-[#C84B31] hover:text-[#99351F] sm:flex"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={onViewAll}
-              className="ml-1.5 rounded-full border border-[#E5D8C5] bg-[#FFFDF9] px-3 py-1 text-xs font-semibold text-[#C84B31] transition hover:border-[#C84B31] hover:bg-[#C84B31] hover:text-white"
+              className="ml-1.5 rounded-full border border-[#E5D8C5] bg-[#FFFDF9] px-3 py-1 text-xs font-semibold text-[#99351F] transition hover:border-[#C84B31] hover:bg-[#A73B26] hover:text-white"
             >
               View All →
             </button>
@@ -246,6 +246,8 @@ export function LibraryExplorer({
   useEffect(() => {
     if (
       isLoadingBrowse ||
+      selectedCategory !== "all" ||
+      searchResults !== null ||
       typeof window === "undefined" ||
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     ) {
@@ -259,7 +261,7 @@ export function LibraryExplorer({
           opacity: 0,
           duration: 0.55,
           ease: "power2.out",
-          clearProps: "transform",
+          clearProps: "opacity,transform",
           scrollTrigger: {
             trigger: shelf,
             start: "top 88%",
@@ -269,8 +271,9 @@ export function LibraryExplorer({
       });
     }, rootRef);
 
+    ScrollTrigger.refresh();
     return () => ctx.revert();
-  }, [isLoadingBrowse, shelves, selectedCategory]);
+  }, [isLoadingBrowse, searchResults, selectedCategory, shelves]);
 
   const handleSearch = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -366,6 +369,7 @@ export function LibraryExplorer({
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
+          e.currentTarget.value = "";
           if (file) void onUploadFile(file);
         }}
       />
@@ -382,24 +386,24 @@ export function LibraryExplorer({
           {/* LEFT: Editorial Typography + 10-Script Ticker + Search Bar + Dual CTAs */}
           <div className="space-y-5 lg:col-span-7">
             <div className="hero-stagger inline-flex items-center gap-2 rounded-full border border-[#D98A1F]/50 bg-[#FFFDF9]/90 px-3.5 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-[#16213E] shadow-2xs">
-              <span className="text-[#C84B31]">✦</span>
+              <span className="text-[#99351F]">✦</span>
               <span>India&apos;s Living Voice Library · {totalBooks}+ Volumes</span>
             </div>
 
             <h2 className="hero-stagger font-editorial text-4xl font-bold leading-[1.06] tracking-tight text-[#16213E] sm:text-5xl lg:text-[54px]">
               Where Every Book Speaks in{" "}
-              <span className="text-[#C84B31]">Your Mother Tongue.</span>
+              <span className="text-[#99351F]">Your Mother Tongue.</span>
             </h2>
 
             {/* 10-Indian-Script Heritage Ticker */}
-            <p className="hero-stagger font-medium tracking-wide text-[#B8860B] text-sm sm:text-base">
+            <p className="hero-stagger text-sm font-medium tracking-wide text-[#855E04] sm:text-base">
               {SCRIPT_TICKER_ITEMS[tickerIndex]}
             </p>
 
             <p className="hero-stagger max-w-2xl text-sm leading-relaxed text-[#2B2623] sm:text-base">
-              Listen to 2-host debates in 90%+ pure everyday Hindi, Kannada,
+              Listen to 2-host debates in everyday Hindi, Kannada,
               Tamil, Telugu, Bengali, Marathi, Odia, Gujarati, Malayalam,
-              Punjabi, or Indian English—and barge in by voice anytime.
+              Punjabi, or Indian English. Interrupt by voice, check the passage, then explain it back.
             </p>
 
             {/* Federated Search Bar inside Hero */}
@@ -413,7 +417,7 @@ export function LibraryExplorer({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search 100,000+ books, Indian folk tales, novels, AI/ML papers..."
+                  placeholder="Search books, Indian folk tales, novels, AI/ML papers..."
                   aria-label="Search books across 5 open sources"
                   className="w-full rounded-xl bg-transparent py-2.5 pr-8 pl-9 text-sm text-[#16213E] placeholder:text-[#6B5E53] focus:outline-none"
                 />
@@ -435,7 +439,7 @@ export function LibraryExplorer({
               <button
                 type="submit"
                 disabled={isSearching}
-                className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#16213E] px-5 text-xs font-bold text-[#FBF6EE] transition hover:bg-[#C84B31] disabled:opacity-60"
+                className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#16213E] px-5 text-xs font-bold text-[#FBF6EE] transition hover:bg-[#A73B26] disabled:opacity-60"
               >
                 {isSearching ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -446,6 +450,7 @@ export function LibraryExplorer({
               </button>
             </form>
 
+            <p className="text-xs leading-relaxed text-[#51483D]">Uploads go to Sarvam for live processing. Excerpts and notes stay in this browser until you clear reading history.</p>
             {/* Dual Heritage CTAs */}
             <div className="hero-stagger flex flex-wrap items-center gap-3 pt-1">
               <button
@@ -456,7 +461,7 @@ export function LibraryExplorer({
                     block: "start",
                   })
                 }
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-[#C84B31] px-6 text-xs font-bold uppercase tracking-wider text-[#FBF6EE] shadow-md transition hover:-translate-y-0.5 hover:bg-[#b03f27]"
+                className="inline-flex h-11 items-center gap-2 rounded-full bg-[#A73B26] px-6 text-xs font-bold uppercase tracking-wider text-[#FBF6EE] shadow-md transition hover:-translate-y-0.5 hover:bg-[#b03f27]"
               >
                 <Sparkles className="h-4 w-4 text-[#F6D399]" />
                 Browse the Sabha
@@ -469,9 +474,9 @@ export function LibraryExplorer({
                 className="inline-flex h-11 items-center gap-2 rounded-full border border-[#16213E]/30 bg-[#FFFDF9] px-5 text-xs font-bold text-[#16213E] transition hover:border-[#D98A1F] hover:bg-[#F3E9D8] disabled:opacity-60"
               >
                 {isIngesting ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-[#C84B31]" />
+                  <Loader2 className="h-4 w-4 animate-spin text-[#99351F]" />
                 ) : (
-                  <FileUp className="h-4 w-4 text-[#C84B31]" />
+                  <FileUp className="h-4 w-4 text-[#99351F]" />
                 )}
                 {isIngesting ? "Parsing Document AI…" : "Upload PDF / Scan"}
               </button>
@@ -493,7 +498,7 @@ export function LibraryExplorer({
                   Sabha Showcase
                 </span>
                 <span className="rounded-full border border-[#1B6B63] bg-[#1B6B63]/30 px-2.5 py-0.5 font-mono-telemetry text-[10px] font-semibold text-[#A7F3D0]">
-                  90%+ Pure Native
+                  Native script
                 </span>
               </div>
 
@@ -545,7 +550,7 @@ export function LibraryExplorer({
                 <button
                   type="button"
                   onClick={onQuickListenFlagship}
-                  className="mt-1 inline-flex h-11 items-center gap-2 rounded-full bg-[#C84B31] px-6 text-xs font-bold uppercase tracking-wider text-[#FBF6EE] shadow-lg ring-1 ring-[#D98A1F]/50 transition hover:scale-[1.03] hover:bg-[#d85439]"
+                  className="mt-1 inline-flex h-11 items-center gap-2 rounded-full bg-[#A73B26] px-6 text-xs font-bold uppercase tracking-wider text-[#FBF6EE] shadow-lg ring-1 ring-[#D98A1F]/50 transition hover:scale-[1.03] hover:bg-[#98331F]"
                 >
                   <Play className="h-4 w-4 fill-current" />
                   Listen &amp; Barge In Now
@@ -587,7 +592,7 @@ export function LibraryExplorer({
                 }}
                 className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                   selectedCategory === cat && !searchResults
-                    ? "bg-[#C84B31] text-[#FBF6EE]"
+                    ? "bg-[#A73B26] text-[#FBF6EE]"
                     : "border border-[#E5D8C5] bg-[#FBF6EE] text-[#2B2623] hover:border-[#D98A1F]"
                 }`}
               >
@@ -625,7 +630,7 @@ export function LibraryExplorer({
       {libraryError && (
         <div
           role="alert"
-          className="rounded-xl border border-[#C84B31]/40 bg-[#C84B31]/10 px-4 py-2.5 text-xs font-medium text-[#8C2B18]"
+          className="rounded-xl border border-[#C84B31]/40 bg-[#A73B26]/10 px-4 py-2.5 text-xs font-medium text-[#8C2B18]"
         >
           {libraryError}
         </div>
